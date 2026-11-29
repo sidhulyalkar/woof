@@ -116,6 +116,31 @@ def main() -> None:
     require(story, "setFilterError", "Story filter degradation")
     require(story, "setError('Story is unavailable right now.", "Story data degradation")
 
+    # Private capture is a separate, owner-authorized route, not a social post.
+    library = (ROOT / "apps/mobile/src/screens/MediaLibraryScreen.tsx").read_text()
+    nav = (ROOT / "apps/mobile/src/navigation/AppNavigator.tsx").read_text()
+    require(story, "Open private photo and video library", "Story capture")
+    require(story, "preferredPetId: selectedScope", "Story capture scope")
+    require(nav, "Library: { preferredPetId?: string } | undefined", "Library route")
+    for marker in [
+        "response.pets.find((pet) => pet.id === preferredPetId)",
+        "response.pets.length === 1",
+        "assetsScope === petId ? assets : []",
+        "requestRef.current !== requestId",
+        "if (workingRef.current || batchRef.current || nextPetId === petId) return",
+        "keepAppleMediaPrivately(batch, active, update",
+        "Some items may already be saved",
+        "uploadProgress(batch).blocked",
+        "mountedRef.current && batchRef.current === batch",
+        "Resume import",
+        "libraryError",
+        "Platform.OS === 'ios'",
+        "item.mediaType === 'image' ? item.url : null",
+    ]:
+        require(library, marker, "Private library scope")
+    for marker in ["onLongPress", "CreatePost", "postsApi"]:
+        reject(library, marker, "Private library publication boundary")
+
     # Field Journal is independently degradable from the live Expedition world. Refresh and Pack
     # requests are generation-bound so an older network result cannot erase a newer truth.
     for marker in [

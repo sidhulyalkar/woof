@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
   Image,
+  Platform,
   Pressable,
   SafeAreaView,
   StyleSheet,
@@ -11,72 +12,193 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import type { StackScreenProps } from '@react-navigation/stack';
+import type { RootStackParamList } from '../navigation/AppNavigator';
 import { nativeMediaLibraryApi, type NativeMediaAsset } from '../api/media-library';
 import { petsApi } from '../api/pets';
-import { keepAppleMediaPrivately, pickApplePetMedia, sharePrivateMediaOnApple } from '../media/apple-media-adapter';
+import {
+  keepAppleMediaPrivately,
+  pickApplePetMedia,
+  sharePrivateMediaOnApple,
+  type AppleMediaBatch,
+} from '../media/apple-media-adapter';
+import { createUploadBatch, uploadProgress } from '../media/private-upload-batch';
 import type { Pet } from '../types';
 
-export default function MediaLibraryScreen() {
+type Props = StackScreenProps<RootStackParamList, 'Library'>;
+
+export default function MediaLibraryScreen({ route }: Props) {
+  const preferredPetId = route.params?.preferredPetId;
   const [pets, setPets] = useState<Pet[]>([]);
   const [petId, setPetId] = useState('');
   const [assets, setAssets] = useState<NativeMediaAsset[]>([]);
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
+  const [assetsScope, setAssetsScope] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
+  const [petsError, setPetsError] = useState(false);
+  const requestRef = useRef(0);
+  const workingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const batchRef = useRef<AppleMediaBatch | null>(null);
+  const [progress, setProgress] = useState<ReturnType<typeof uploadProgress> | null>(null);
+  const canImport = Platform.OS === 'ios' && Boolean(petId) && !working && !progress;
 
-  const selectedPet = useMemo(() => pets.find((pet) => pet.id === petId), [petId, pets]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const visibleAssets = assetsScope === petId ? assets : [];
 
   const refresh = useCallback(async () => {
+    const requestId = ++requestRef.current;
     if (!petId) {
       setAssets([]);
+      setAssetsScope('');
+      setRefreshing(false);
+      setLibraryError(null);
       return;
     }
+    setRefreshing(true);
+    setLibraryError(null);
     try {
       const result = await nativeMediaLibraryApi.library(petId);
+      if (requestRef.current !== requestId) return;
       setAssets(result.assets);
+      setAssetsScope(petId);
     } catch {
+      if (requestRef.current !== requestId) return;
       setAssets([]);
+      setAssetsScope('');
+      setLibraryError('Your private library could not refresh. Pull down to try again.');
+    } finally {
+      if (requestRef.current === requestId) setRefreshing(false);
     }
   }, [petId]);
 
+  const loadPets = useCallback(async () => {
+    setLoading(true);
+    setPetsError(false);
+    try {
+      const response = await petsApi.getPets();
+      setPets(response.pets);
+      setPetId(
+        response.pets.find((pet) => pet.id === preferredPetId)?.id ??
+          (response.pets.length === 1 ? response.pets[0].id : '')
+      );
+    } catch {
+      setPets([]);
+      setPetId('');
+      setPetsError(true);
+    } finally {
+      setLoading(false);
+    }
+  }, [preferredPetId]);
+
   useEffect(() => {
-    void (async () => {
-      try {
-        const response = await petsApi.getPets();
-        setPets(response.pets);
-        if (response.pets[0]) setPetId(response.pets[0].id);
-      } catch {
-        Alert.alert('Private library unavailable', 'Woof could not load your pets.');
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, []);
+    void loadPets();
+  }, [loadPets]);
 
   useEffect(() => {
     void refresh();
+    return () => {
+      requestRef.current += 1;
+    };
   }, [refresh]);
 
+  function choosePet(nextPetId: string) {
+    if (workingRef.current || batchRef.current || nextPetId === petId) return;
+    requestRef.current += 1;
+    setAssets([]);
+    setAssetsScope('');
+    setLibraryError(null);
+    setRefreshing(true);
+    setPetId(nextPetId);
+  }
+
+  async function resumeBatch(batch: AppleMediaBatch) {
+    const active = () => mountedRef.current && batchRef.current === batch;
+    const update = () => {
+      if (active()) setProgress(uploadProgress(batch));
+    };
+    update();
+    try {
+      await keepAppleMediaPrivately(batch, active, update);
+      if (!active()) return;
+      batchRef.current = null;
+      setProgress(null);
+      Alert.alert('Saved privately', 'Your selected media was saved to the private library.');
+    } catch {
+      if (active()) update();
+    }
+  }
+
   async function importFromApplePhotos() {
-    if (!petId || working) return;
+    if (!canImport || workingRef.current || batchRef.current) return;
+    workingRef.current = true;
     setWorking(true);
     try {
       const picked = await pickApplePetMedia(20);
-      if (!picked.length) return;
-      await keepAppleMediaPrivately({ petId, items: picked, tags: ['apple photos'] });
-      await refresh();
-      Alert.alert('Saved privately', `${picked.length} selected ${picked.length === 1 ? 'item' : 'items'} added to ${selectedPet?.name ?? 'your pet'}'s library.`);
-    } catch (error) {
-      Alert.alert('Could not import', error instanceof Error ? error.message : 'Try again.');
+      if (!picked.length || !mountedRef.current) return;
+      const batch: AppleMediaBatch = createUploadBatch<
+        AppleMediaBatch['entries'][number]['item'],
+        NonNullable<AppleMediaBatch['entries'][number]['intent']>
+      >(petId, picked);
+      batchRef.current = batch;
+      await resumeBatch(batch);
+    } catch {
+      if (mountedRef.current) {
+        Alert.alert('Could not select media', 'Try choosing your photos or videos again.');
+      }
     } finally {
-      setWorking(false);
+      if (mountedRef.current) await refresh();
+      workingRef.current = false;
+      if (mountedRef.current) setWorking(false);
     }
+  }
+
+  async function retryBatch() {
+    const batch = batchRef.current;
+    if (!batch || workingRef.current || uploadProgress(batch).blocked) return;
+    workingRef.current = true;
+    setWorking(true);
+    try {
+      await resumeBatch(batch);
+    } finally {
+      if (mountedRef.current) await refresh();
+      workingRef.current = false;
+      if (mountedRef.current) setWorking(false);
+    }
+  }
+
+  function discardBatch() {
+    if (workingRef.current || !batchRef.current) return;
+    Alert.alert(
+      'End this import?',
+      'Saved items stay in your library. Some items may already be saved. Unfinished items will not be retried. Refresh and check before selecting them again.',
+      [
+        { text: 'Keep import', style: 'cancel' },
+        {
+          text: 'End import',
+          style: 'destructive',
+          onPress: () => {
+            batchRef.current = null;
+            setProgress(null);
+            void refresh();
+          },
+        },
+      ]
+    );
   }
 
   async function share(asset: NativeMediaAsset) {
     try {
       await sharePrivateMediaOnApple(asset);
-    } catch (error) {
-      Alert.alert('Could not share', error instanceof Error ? error.message : 'Try again.');
+    } catch {
+      Alert.alert('Could not share', 'Refresh your private library and try again.');
     }
   }
 
@@ -101,12 +223,48 @@ export default function MediaLibraryScreen() {
           accessibilityRole="button"
           accessibilityLabel="Choose photos and videos from Apple Photos"
           onPress={importFromApplePhotos}
-          disabled={!petId || working}
-          style={({ pressed }) => [styles.addButton, pressed && styles.pressed, working && styles.disabled]}
+          disabled={!canImport}
+          accessibilityState={{ disabled: !canImport, busy: working }}
+          style={({ pressed }) => [styles.addButton, pressed && styles.pressed, !canImport && styles.disabled]}
         >
           {working ? <ActivityIndicator color="#fff" /> : <Ionicons name="images" size={20} color="#fff" />}
         </Pressable>
       </View>
+
+      {progress && (
+        <View style={styles.importStatus}>
+          <Text style={styles.emptyTitle}>
+            {progress.saved} of {progress.total} saved privately
+          </Text>
+          <Text style={styles.muted}>
+            {working
+              ? 'Saving selected media…'
+              : progress.blocked
+                ? 'The server did not confirm an upload intent. End this import and check the library.'
+                : 'Import paused. Retry the same items without starting over. If the upload expired, end this import and check the library.'}
+          </Text>
+          {!working && (
+            <View style={styles.importActions}>
+              {!progress.blocked && (
+                <Pressable
+                  accessibilityRole="button"
+                  style={styles.secondaryButton}
+                  onPress={() => void retryBatch()}
+                >
+                  <Text style={styles.secondaryButtonText}>Resume import</Text>
+                </Pressable>
+              )}
+              <Pressable
+                accessibilityRole="button"
+                style={styles.secondaryButton}
+                onPress={discardBatch}
+              >
+                <Text style={styles.secondaryButtonText}>End import</Text>
+              </Pressable>
+            </View>
+          )}
+        </View>
+      )}
 
       {pets.length > 1 && (
         <FlatList
@@ -117,9 +275,10 @@ export default function MediaLibraryScreen() {
           contentContainerStyle={styles.petRow}
           renderItem={({ item }) => (
             <Pressable
-              onPress={() => setPetId(item.id)}
+              onPress={() => choosePet(item.id)}
+              disabled={working || Boolean(progress)}
               accessibilityRole="button"
-              accessibilityState={{ selected: item.id === petId }}
+              accessibilityState={{ selected: item.id === petId, disabled: working || Boolean(progress) }}
               style={[styles.petPill, item.id === petId && styles.petPillSelected]}
             >
               <Text style={[styles.petPillText, item.id === petId && styles.petPillTextSelected]}>{item.name}</Text>
@@ -129,30 +288,66 @@ export default function MediaLibraryScreen() {
       )}
 
       <FlatList
-        data={assets}
+        data={visibleAssets}
+        refreshing={refreshing}
+        onRefresh={() => void refresh()}
         keyExtractor={(item) => item.id}
         numColumns={2}
-        columnWrapperStyle={assets.length > 1 ? styles.gridRow : undefined}
-        contentContainerStyle={assets.length ? styles.grid : styles.emptyContainer}
+        columnWrapperStyle={visibleAssets.length > 1 ? styles.gridRow : undefined}
+        contentContainerStyle={visibleAssets.length ? styles.grid : styles.emptyContainer}
         ListEmptyComponent={
           <View style={styles.empty}>
             <Ionicons name="images-outline" size={34} color="#8b8b96" />
-            <Text style={styles.emptyTitle}>No private moments yet</Text>
-            <Text style={styles.muted}>Choose a few photos or clips. Woof never scans your full Photos library.</Text>
-            <Pressable onPress={importFromApplePhotos} style={styles.secondaryButton} accessibilityRole="button">
-              <Text style={styles.secondaryButtonText}>Choose from Photos</Text>
-            </Pressable>
+            {petsError ? (
+              <>
+                <Text style={styles.emptyTitle}>Could not load your dogs</Text>
+                <Pressable
+                  onPress={() => void loadPets()}
+                  style={styles.secondaryButton}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.secondaryButtonText}>Try again</Text>
+                </Pressable>
+              </>
+            ) : !petId ? (
+              <Text style={styles.emptyTitle}>
+                {pets.length ? 'Choose a dog first' : 'Add a dog before keeping a moment'}
+              </Text>
+            ) : refreshing ? (
+              <ActivityIndicator color="#7c5ce7" accessibilityRole="progressbar" />
+            ) : libraryError ? (
+              <Text style={styles.muted} accessibilityRole="alert">
+                {libraryError}
+              </Text>
+            ) : (
+              <>
+                <Text style={styles.emptyTitle}>No private moments yet</Text>
+                <Text style={styles.muted}>
+                  Choose a few photos or clips. Woof never scans your full Photos library.
+                </Text>
+                {Platform.OS === 'ios' && (
+                  <Pressable
+                    onPress={importFromApplePhotos}
+                    disabled={!canImport}
+                    accessibilityState={{ disabled: !canImport }}
+                    style={[styles.secondaryButton, !canImport && styles.disabled]}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.secondaryButtonText}>Choose from Photos</Text>
+                  </Pressable>
+                )}
+              </>
+            )}
+            {Platform.OS !== 'ios' && (
+              <Text style={styles.muted}>Native photo import is currently available on iOS.</Text>
+            )}
           </View>
         }
         renderItem={({ item }) => {
-          const displayUrl = item.thumbnailUrl || item.posterUrl || item.url;
+          const displayUrl =
+            item.thumbnailUrl || item.posterUrl || (item.mediaType === 'image' ? item.url : null);
           return (
-            <Pressable
-              style={styles.card}
-              onLongPress={() => void share(item)}
-              accessibilityRole="button"
-              accessibilityLabel={`${item.filename}. Long press to share.`}
-            >
+            <View style={styles.card}>
               {displayUrl ? (
                 <Image source={{ uri: displayUrl }} style={styles.media} resizeMode="cover" />
               ) : (
@@ -162,11 +357,18 @@ export default function MediaLibraryScreen() {
               )}
               <View style={styles.cardFooter}>
                 <Text numberOfLines={1} style={styles.filename}>{item.filename}</Text>
-                <Pressable onPress={() => void share(item)} hitSlop={10} accessibilityLabel={`Share ${item.filename}`}>
-                  <Ionicons name="share-outline" size={18} color="#5e5e69" />
-                </Pressable>
+                {Platform.OS === 'ios' && (
+                  <Pressable
+                    onPress={() => void share(item)}
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Share ${item.filename}`}
+                  >
+                    <Ionicons name="share-outline" size={18} color="#5e5e69" />
+                  </Pressable>
+                )}
               </View>
-            </Pressable>
+            </View>
           );
         }}
       />
@@ -179,6 +381,8 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, backgroundColor: '#fbfaf8' },
   header: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 12, flexDirection: 'row', alignItems: 'center', gap: 14 },
   headerCopy: { flex: 1 },
+  importStatus: { padding: 16, marginHorizontal: 20, marginBottom: 12, backgroundColor: '#fff', borderRadius: 14 },
+  importActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   eyebrow: { fontSize: 10, fontWeight: '700', letterSpacing: 1.6, color: '#7c5ce7' },
   title: { marginTop: 4, fontSize: 24, fontWeight: '800', color: '#232329' },
   subtitle: { marginTop: 5, fontSize: 13, lineHeight: 18, color: '#71717a' },
