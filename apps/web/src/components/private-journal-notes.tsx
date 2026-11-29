@@ -153,7 +153,7 @@ export function PrivateJournalNotes({ ownerId, token }: { ownerId: string; token
   }
 
   async function remove(note: JournalNote) {
-    if (!valid() || operation.current || pending || note.petId !== petId) return;
+    if (!valid() || operation.current || voiceLock.current || pending || note.petId !== petId) return;
     if (!window.confirm('Delete this private note? This cannot be undone.')) return;
     const controller = new AbortController();
     operation.current = controller;
@@ -177,7 +177,7 @@ export function PrivateJournalNotes({ ownerId, token }: { ownerId: string; token
     if (!window.confirm('The earlier save may have succeeded. Stop retrying and check your journal before creating another note?')) return;
     setPending(null);
     setDraft('');
-      setSource('TYPED');
+    setSource('TYPED');
     setMessage('Check the journal for the earlier note.');
     void load(petId);
   }
@@ -209,7 +209,10 @@ export function PrivateJournalNotes({ ownerId, token }: { ownerId: string; token
                 value={draft}
                 disabled={working || Boolean(pending)}
                 maxLength={4000}
-                onChange={(event) => setDraft(event.target.value)}
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                  if (!event.target.value.trim()) setSource('TYPED');
+                }}
                 className="mt-1 min-h-28 w-full rounded-xl border border-border bg-background p-3"
                 placeholder="A little moment worth remembering…"
               />
@@ -257,7 +260,7 @@ export function PrivateJournalNotes({ ownerId, token }: { ownerId: string; token
                 {new Date(note.occurredAt).toLocaleString()} · {note.source === 'VOICE_REVIEWED' ? 'Voice-reviewed' : 'Written'}
               </p>
               <p className="whitespace-pre-wrap break-words text-sm">{note.text}</p>
-              <Button size="sm" variant="ghost" disabled={working || Boolean(pending)} onClick={() => void remove(note)}>Delete note</Button>
+              <Button size="sm" variant="ghost" disabled={working || voiceActive || Boolean(pending)} onClick={() => void remove(note)}>Delete note</Button>
             </article>
           ))}
           {nextCursor && <Button variant="outline" disabled={listLoading || working} onClick={() => void load(petId, nextCursor)}>Load older notes</Button>}
