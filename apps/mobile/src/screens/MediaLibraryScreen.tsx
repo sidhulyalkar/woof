@@ -242,12 +242,7 @@ export default function MediaLibraryScreen({ route }: Props) {
           const displayUrl =
             item.thumbnailUrl || item.posterUrl || (item.mediaType === 'image' ? item.url : null);
           return (
-            <Pressable
-              style={styles.card}
-              onLongPress={() => void share(item)}
-              accessibilityRole="button"
-              accessibilityLabel={`${item.filename}. Long press to share.`}
-            >
+            <View style={styles.card}>
               {displayUrl ? (
                 <Image source={{ uri: displayUrl }} style={styles.media} resizeMode="cover" />
               ) : (
@@ -257,11 +252,18 @@ export default function MediaLibraryScreen({ route }: Props) {
               )}
               <View style={styles.cardFooter}>
                 <Text numberOfLines={1} style={styles.filename}>{item.filename}</Text>
-                <Pressable onPress={() => void share(item)} hitSlop={10} accessibilityLabel={`Share ${item.filename}`}>
-                  <Ionicons name="share-outline" size={18} color="#5e5e69" />
-                </Pressable>
+                {Platform.OS === 'ios' && (
+                  <Pressable
+                    onPress={() => void share(item)}
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Share ${item.filename}`}
+                  >
+                    <Ionicons name="share-outline" size={18} color="#5e5e69" />
+                  </Pressable>
+                )}
               </View>
-            </Pressable>
+            </View>
           );
         }}
       />
