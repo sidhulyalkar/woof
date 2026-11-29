@@ -10,7 +10,9 @@ export default function PrivateNotesPage() {
   const token = useAuthStore((state) => state.token);
   return (
     <main id="main-content" className="mx-auto min-h-screen max-w-xl space-y-5 px-4 pb-28 pt-5">
-      <Link href="/journey" className="text-sm font-medium text-primary">Back to Story</Link>
+      <Link href="/journey" className="text-sm font-medium text-primary">
+        Back to Story
+      </Link>
       <header>
         <p className="eyebrow">Only for you</p>
         <h1 className="text-2xl font-bold tracking-tight">Private journal</h1>

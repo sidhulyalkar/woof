@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { StoryVoiceNote } from '@/components/story-voice-note';
 import { Button } from '@/components/ui/button';
 import { apiClient } from '@/lib/api/client';
 import { journalNotesApi, type JournalNote, type JournalNoteInput } from '@/lib/api/journal-notes';
@@ -13,6 +14,13 @@ export function PrivateJournalNotes({ ownerId, token }: { ownerId: string; token
   const [petsError, setPetsError] = useState(false);
   const [petRevision, setPetRevision] = useState(0);
   const [draft, setDraft] = useState('');
+  const [source, setSource] = useState<JournalNote['source']>('TYPED');
+  const [voiceActive, setVoiceActive] = useState(false);
+  const voiceLock = useRef(false);
+  const setCaptureActive = useCallback((value: boolean) => {
+    voiceLock.current = value;
+    setVoiceActive(value);
+  }, []);
   const [pending, setPending] = useState<JournalNoteInput | null>(null);
   const [notes, setNotes] = useState<JournalNote[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -94,7 +102,7 @@ export function PrivateJournalNotes({ ownerId, token }: { ownerId: string; token
   }, [petId, load]);
 
   function choosePet(next: string) {
-    if (pending || operation.current || draft.trim()) return;
+    if (pending || operation.current || voiceLock.current || draft.trim()) return;
     listing.current?.abort();
     setNotes([]);
     setNextCursor(null);
@@ -104,7 +112,7 @@ export function PrivateJournalNotes({ ownerId, token }: { ownerId: string; token
   }
 
   async function save() {
-    if (!valid() || operation.current || !petId || !draft.trim()) return;
+    if (!valid() || operation.current || voiceLock.current || !petId || !draft.trim()) return;
     if (draft.length > 4000 || !pets.some((pet) => pet.id === petId)) return;
     let input = pending;
     if (!input) {
@@ -113,7 +121,7 @@ export function PrivateJournalNotes({ ownerId, token }: { ownerId: string; token
           petId,
           requestId: crypto.randomUUID(),
           text: draft.trim(),
-          source: 'TYPED',
+          source,
           occurredAt: new Date().toISOString(),
         };
       } catch {
@@ -131,6 +139,7 @@ export function PrivateJournalNotes({ ownerId, token }: { ownerId: string; token
       if (!valid() || controller.signal.aborted) return;
       setPending(null);
       setDraft('');
+      setSource('TYPED');
       setMessage('Private note saved.');
       await load(saved.petId);
     } catch {
@@ -168,6 +177,7 @@ export function PrivateJournalNotes({ ownerId, token }: { ownerId: string; token
     if (!window.confirm('The earlier save may have succeeded. Stop retrying and check your journal before creating another note?')) return;
     setPending(null);
     setDraft('');
+      setSource('TYPED');
     setMessage('Check the journal for the earlier note.');
     void load(petId);
   }
@@ -181,7 +191,7 @@ export function PrivateJournalNotes({ ownerId, token }: { ownerId: string; token
           Dog
           <select
             value={petId}
-            disabled={petsLoading || working || Boolean(pending) || Boolean(draft.trim())}
+            disabled={petsLoading || working || voiceActive || Boolean(pending) || Boolean(draft.trim())}
             onChange={(event) => choosePet(event.target.value)}
             className="mt-1 w-full rounded-xl border border-border bg-background p-2"
           >
@@ -204,15 +214,28 @@ export function PrivateJournalNotes({ ownerId, token }: { ownerId: string; token
                 placeholder="A little moment worth remembering…"
               />
             </label>
+            {!pending && (
+              <StoryVoiceNote
+                key={petId}
+                disabled={working}
+                onCaptureActive={setCaptureActive}
+                onTranscript={(text) => {
+                  if (!valid() || operation.current) return;
+                  setDraft((prior) => (prior ? prior + '\n' + text : text));
+                  setSource('VOICE_REVIEWED');
+                }}
+              />
+            )}
             <p className="text-xs text-muted-foreground">{draft.length}/4000 characters</p>
+            {draft.length > 4000 && <p role="status">Shorten your transcript before saving.</p>}
             <div className="flex flex-wrap gap-2">
-              <Button disabled={working || !draft.trim()} onClick={() => void save()}>
+              <Button disabled={working || voiceActive || !draft.trim() || draft.length > 4000} onClick={() => void save()}>
                 {working ? 'Working…' : pending ? 'Retry same note' : 'Save private note'}
               </Button>
               {pending ? (
                 <Button variant="outline" disabled={working} onClick={abandon}>Stop retrying</Button>
               ) : draft && (
-                <Button variant="outline" disabled={working} onClick={() => setDraft('')}>Clear draft</Button>
+                <Button variant="outline" disabled={working || voiceActive} onClick={() => { setDraft(''); setSource('TYPED'); }}>Clear draft</Button>
               )}
             </div>
           </>

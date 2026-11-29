@@ -59,7 +59,14 @@ export function middleware(request: NextRequest) {
   response.headers.set('X-Frame-Options', 'DENY');
   response.headers.set('X-XSS-Protection', '1; mode=block');
   response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
-  response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
+  // Microphone permission is limited to full-document journal routes.
+  // Browser permission and explicit recording activation are still required.
+  const voiceRoute =
+    request.nextUrl.pathname === '/journey' || request.nextUrl.pathname === '/journey/notes';
+  response.headers.set(
+    'Permissions-Policy',
+    `camera=(), microphone=${voiceRoute ? '(self)' : '()'}, geolocation=(self)`
+  );
 
   return response;
 }
