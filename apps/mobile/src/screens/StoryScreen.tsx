@@ -9,7 +9,10 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, type CompositeScreenProps } from '@react-navigation/native';
+import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
+import type { StackScreenProps } from '@react-navigation/stack';
+import type { MainTabParamList, RootStackParamList } from '../navigation/AppNavigator';
 import { householdsApi } from '../api/households';
 import { storyApi, type StoryDashboard, type StoryMoment } from '../api/story';
 import { colors } from '../theme/tokens';
@@ -51,7 +54,12 @@ function uniqueStoryPets(
   return [...pets.values()];
 }
 
-export default function StoryScreen() {
+type Props = CompositeScreenProps<
+  BottomTabScreenProps<MainTabParamList, 'Story'>,
+  StackScreenProps<RootStackParamList>
+>;
+
+export default function StoryScreen({ navigation }: Props) {
   const [dashboard, setDashboard] = useState<StoryDashboard | null>(null);
   const [dashboardScope, setDashboardScope] = useState<StoryScope | null>(null);
   const [filterPets, setFilterPets] = useState<StoryPet[]>([]);
@@ -178,6 +186,24 @@ export default function StoryScreen() {
       <Text style={styles.subtitle}>
         A record of what you have actually lived together, not a feed you need to keep filling.
       </Text>
+
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Open private photo and video library"
+        onPress={() =>
+          navigation.navigate(
+            'Library',
+            selectedScope === 'ALL' ? undefined : { preferredPetId: selectedScope }
+          )
+        }
+        style={styles.captureButton}
+      >
+        <Ionicons name="camera-outline" size={23} color="#ffffff" />
+        <View style={styles.captureCopy}>
+          <Text style={styles.captureTitle}>Keep a moment</Text>
+          <Text style={styles.captureSubtitle}>Choose photos or videos. Private by default.</Text>
+        </View>
+      </Pressable>
 
       <View style={styles.scopeSection}>
         <View style={styles.scopeHeadingRow}>
@@ -354,6 +380,19 @@ const styles = StyleSheet.create({
   eyebrow: { color: colors.text.secondary, fontSize: 10, fontWeight: '700', letterSpacing: 1.5 },
   title: { marginTop: 3, color: colors.text.primary, fontSize: 34, fontWeight: '800' },
   subtitle: { marginTop: 8, color: colors.text.secondary, fontSize: 15, lineHeight: 22 },
+  captureButton: {
+    minHeight: 60,
+    marginTop: 18,
+    padding: 14,
+    borderRadius: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.primary[700],
+  },
+  captureCopy: { flex: 1 },
+  captureTitle: { color: '#ffffff', fontSize: 16, fontWeight: '700' },
+  captureSubtitle: { color: '#ffffff', fontSize: 12, marginTop: 3 },
   scopeSection: {
     marginTop: 18,
     paddingVertical: 14,

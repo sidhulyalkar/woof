@@ -21,10 +21,7 @@ const API_VERSION = '2026-08-14';
 
 function recordingFormat(bytes: Buffer, mime: string) {
   const type = mime.split(';')[0].toLowerCase();
-  if (
-    type === 'audio/webm' &&
-    bytes.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))
-  ) {
+  if (type === 'audio/webm' && bytes.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))) {
     return { type, filename: 'note.webm' };
   }
   if (type === 'audio/mp4' && bytes.subarray(4, 8).toString('ascii') === 'ftyp') {
@@ -53,7 +50,11 @@ export class StoryVoiceService {
     }
     const format = recordingFormat(file.buffer, file.mimetype);
     const form = new FormData();
-    form.append('file', new Blob([new Uint8Array(file.buffer)], { type: format.type }), format.filename);
+    form.append(
+      'file',
+      new Blob([new Uint8Array(file.buffer)], { type: format.type }),
+      format.filename
+    );
     form.append('model', MODEL);
     form.append('language', 'en');
 
@@ -70,7 +71,12 @@ export class StoryVoiceService {
       });
       if (!response.ok) throw new Error('Provider rejected transcription');
       const result: unknown = await response.json();
-      if (!result || typeof result !== 'object' || !('text' in result) || typeof result.text !== 'string') {
+      if (
+        !result ||
+        typeof result !== 'object' ||
+        !('text' in result) ||
+        typeof result.text !== 'string'
+      ) {
         throw new Error('Invalid transcription result');
       }
       const text = result.text.trim();
@@ -78,7 +84,9 @@ export class StoryVoiceService {
       return { text, provider: 'cartesia', model: MODEL, language: 'en', reviewRequired: true };
     } catch {
       // Never include audio, transcript, credential or provider response in errors.
-      throw new ServiceUnavailableException('Voice transcription unavailable. Retry or type your note.');
+      throw new ServiceUnavailableException(
+        'Voice transcription unavailable. Retry or type your note.'
+      );
     }
   }
 }
@@ -95,7 +103,9 @@ export class StoryVoiceController {
 
   @Post('transcribe')
   @Throttle({ long: { limit: 6, ttl: 60_000 } })
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_BYTES, files: 1, fields: 0, parts: 1 } }))
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: MAX_BYTES, files: 1, fields: 0, parts: 1 } })
+  )
   transcribe(@UploadedFile() file?: Express.Multer.File) {
     return this.voice.transcribe(file);
   }

@@ -292,8 +292,17 @@ export default function JourneyPage() {
                                     onChange={(event) => setNoteDraft(event.target.value)}
                                   />
                                 </label>
-                                <StoryVoiceNote key={moment.id} onTranscript={(text) => setNoteDraft((prior) => prior ? prior + "\n" + text : text)} />
-                                {noteDraft.length > 500 && <p role="status" className="text-xs text-muted-foreground">Shorten the note to 500 characters before saving.</p>}
+                                <StoryVoiceNote
+                                  key={moment.id}
+                                  onTranscript={(text) =>
+                                    setNoteDraft((prior) => (prior ? prior + '\n' + text : text))
+                                  }
+                                />
+                                {noteDraft.length > 500 && (
+                                  <p role="status" className="text-xs text-muted-foreground">
+                                    Shorten the note to 500 characters before saving.
+                                  </p>
+                                )}
                                 <div className="mt-2 flex gap-2">
                                   <Button
                                     size="sm"

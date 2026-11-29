@@ -47,7 +47,7 @@ export function StoryVoiceNote({ onTranscript }: { onTranscript: (text: string) 
         setBusy(false);
       }
     });
-    if (typeof MediaRecorder !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+    if (typeof MediaRecorder !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function') {
       void apiClient.get<{ available: boolean }>('/story/voice/capability', {
         signal: controller.signal,
       }).then((result) => {
