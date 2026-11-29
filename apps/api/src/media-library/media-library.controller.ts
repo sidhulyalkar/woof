@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -36,6 +37,15 @@ export class MediaLibraryController {
   @ApiOperation({ summary: 'Create a short-lived direct upload URL for private pet media' })
   createUploadIntent(@Request() req: { user: { sub: string } }, @Body() dto: CreateMediaUploadIntentDto) {
     return this.mediaLibrary.createUploadIntent(req.user.sub, dto);
+  }
+
+  @Get('uploads/:assetId/status')
+  @ApiOperation({ summary: 'Read the state of an owned private upload without issuing a new intent' })
+  uploadStatus(
+    @Request() req: { user: { sub: string } },
+    @Param('assetId', ParseUUIDPipe) assetId: string,
+  ) {
+    return this.mediaLibrary.uploadStatus(req.user.sub, assetId);
   }
 
   @Post('uploads/complete')

@@ -173,19 +173,29 @@ export class MediaLibraryService {
     };
   }
 
+  async uploadStatus(userId: string, assetId: string) {
+    const asset = await this.requireAsset(userId, assetId);
+    return {
+      assetId: asset.id,
+      petId: asset.petId,
+      status: asset.status,
+      uploadExpired:
+        asset.status === 'PENDING' &&
+        asset.uploadExpiresAt !== null &&
+        asset.uploadExpiresAt.getTime() <= Date.now(),
+    };
+  }
+
   async completeUpload(userId: string, dto: CompleteMediaUploadDto) {
     const asset = await this.requireAsset(userId, dto.assetId, true);
     if (asset.status === 'READY') return this.decorateAsset(asset);
     if (asset.status !== 'PENDING') throw new BadRequestException('Media upload is not pending');
-    if (asset.uploadExpiresAt && asset.uploadExpiresAt.getTime() < Date.now()) {
-      await this.storage.deleteFile(asset.storageKey).catch(() => undefined);
-      await this.prisma.mediaAsset.update({
-        where: { id: asset.id },
-        data: { status: 'FAILED', completedAt: new Date() },
-      });
-      throw new BadRequestException('Media upload intent expired before completion');
+    if (dto.sha256 && !/^[a-f0-9]{64}$/i.test(dto.sha256)) {
+      throw new BadRequestException('sha256 must be a 64-character hexadecimal digest');
     }
-
+    // Expiry closes the signed PUT window, not the completion window. A client may
+    // have uploaded successfully and lost its connection before confirming.
+    // Do not delete a potentially valid object merely because verification is late.
     let object;
     try {
       object = await this.storage.headObject(asset.storageKey);
@@ -201,10 +211,6 @@ export class MediaLibraryService {
         data: { status: 'FAILED', completedAt: new Date() },
       });
       throw new BadRequestException('Uploaded media did not match the declared size or content type');
-    }
-
-    if (dto.sha256 && !/^[a-f0-9]{64}$/i.test(dto.sha256)) {
-      throw new BadRequestException('sha256 must be a 64-character hexadecimal digest');
     }
 
     const ready = await this.prisma.mediaAsset.update({
