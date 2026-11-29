@@ -1,0 +1,26 @@
+# Durable private media checkpoint core v1
+
+This increment implements the single-item, foreground recovery state machine and
+an account-keyed SecureStore checkpoint adapter. It is not wired into the native
+media screen. The caller must stage explicitly selected bytes into app-private
+durable storage, mint a cryptographically random request ID and file ID, save
+PREPARED, and serialize one worker per account before running this engine.
+
+Only metadata, a local opaque file ID, request ID, server asset ID and stage
+are persisted. No signed URL, authorization token, absolute local URI or raw
+media is stored in the checkpoint. Keychain writes can fail; the runner stops
+before starting the next transfer stage. Keychain device-only protection is
+requested on iOS; Android backup and device behavior require qualification.
+
+The engine recovers reservation response loss, conditional PUT response loss,
+completion response loss, and expired reservations that may contain a valid
+object. It never renews an expired upload, silently generates a new request,
+overwrites an existing object, or initiates a new network stage after session
+invalidation. A failed completion remains recoverable. It rejects inconsistent
+asset/pet identities and foreign checkpoints.
+
+No background upload or automatic replay. No raw file staging, queue lifecycle,
+explicit abandonment, deleted-asset tombstones, request ID generation, provider
+qualification, or native UI integration yet. The next increment must address
+these before enabling this protocol. Test real S3-compatible conditional PUT
+behavior and physical-device persistence; this is contract-level coverage only.
