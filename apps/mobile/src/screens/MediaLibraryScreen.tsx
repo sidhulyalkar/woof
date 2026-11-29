@@ -16,7 +16,13 @@ import type { StackScreenProps } from '@react-navigation/stack';
 import type { RootStackParamList } from '../navigation/AppNavigator';
 import { nativeMediaLibraryApi, type NativeMediaAsset } from '../api/media-library';
 import { petsApi } from '../api/pets';
-import { keepAppleMediaPrivately, pickApplePetMedia, sharePrivateMediaOnApple } from '../media/apple-media-adapter';
+import {
+  keepAppleMediaPrivately,
+  pickApplePetMedia,
+  sharePrivateMediaOnApple,
+  type AppleMediaBatch,
+} from '../media/apple-media-adapter';
+import { createUploadBatch, uploadProgress } from '../media/private-upload-batch';
 import type { Pet } from '../types';
 
 type Props = StackScreenProps<RootStackParamList, 'Library'>;
@@ -34,7 +40,17 @@ export default function MediaLibraryScreen({ route }: Props) {
   const [petsError, setPetsError] = useState(false);
   const requestRef = useRef(0);
   const workingRef = useRef(false);
-  const canImport = Platform.OS === 'ios' && Boolean(petId) && !working;
+  const mountedRef = useRef(true);
+  const batchRef = useRef<AppleMediaBatch | null>(null);
+  const [progress, setProgress] = useState<ReturnType<typeof uploadProgress> | null>(null);
+  const canImport = Platform.OS === 'ios' && Boolean(petId) && !working && !progress;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const visibleAssets = assetsScope === petId ? assets : [];
 
   const refresh = useCallback(async () => {
@@ -94,7 +110,7 @@ export default function MediaLibraryScreen({ route }: Props) {
   }, [refresh]);
 
   function choosePet(nextPetId: string) {
-    if (workingRef.current || nextPetId === petId) return;
+    if (workingRef.current || batchRef.current || nextPetId === petId) return;
     requestRef.current += 1;
     setAssets([]);
     setAssetsScope('');
@@ -103,25 +119,76 @@ export default function MediaLibraryScreen({ route }: Props) {
     setPetId(nextPetId);
   }
 
+  async function resumeBatch(batch: AppleMediaBatch) {
+    const active = () => mountedRef.current && batchRef.current === batch;
+    const update = () => {
+      if (active()) setProgress(uploadProgress(batch));
+    };
+    update();
+    try {
+      await keepAppleMediaPrivately(batch, active, update);
+      if (!active()) return;
+      batchRef.current = null;
+      setProgress(null);
+      Alert.alert('Saved privately', 'Your selected media was saved to the private library.');
+    } catch {
+      if (active()) update();
+    }
+  }
+
   async function importFromApplePhotos() {
-    if (!canImport || workingRef.current) return;
+    if (!canImport || workingRef.current || batchRef.current) return;
     workingRef.current = true;
     setWorking(true);
     try {
       const picked = await pickApplePetMedia(20);
-      if (!picked.length) return;
-      await keepAppleMediaPrivately({ petId, items: picked, tags: ['apple photos'] });
-      Alert.alert('Saved privately', 'Your selected media was saved to the private library.');
+      if (!picked.length || !mountedRef.current) return;
+      const batch: AppleMediaBatch = createUploadBatch(petId, picked);
+      batchRef.current = batch;
+      await resumeBatch(batch);
     } catch {
-      Alert.alert(
-        'Import interrupted',
-        'Some items may already be saved. Check your library before selecting them again.'
-      );
+      if (mountedRef.current) {
+        Alert.alert('Could not select media', 'Try choosing your photos or videos again.');
+      }
     } finally {
-      await refresh();
+      if (mountedRef.current) await refresh();
       workingRef.current = false;
-      setWorking(false);
+      if (mountedRef.current) setWorking(false);
     }
+  }
+
+  async function retryBatch() {
+    const batch = batchRef.current;
+    if (!batch || workingRef.current || uploadProgress(batch).blocked) return;
+    workingRef.current = true;
+    setWorking(true);
+    try {
+      await resumeBatch(batch);
+    } finally {
+      if (mountedRef.current) await refresh();
+      workingRef.current = false;
+      if (mountedRef.current) setWorking(false);
+    }
+  }
+
+  function discardBatch() {
+    if (workingRef.current || !batchRef.current) return;
+    Alert.alert(
+      'End this import?',
+      'Saved items stay in your library. Some items may already be saved. Unfinished items will not be retried. Refresh and check before selecting them again.',
+      [
+        { text: 'Keep import', style: 'cancel' },
+        {
+          text: 'End import',
+          style: 'destructive',
+          onPress: () => {
+            batchRef.current = null;
+            setProgress(null);
+            void refresh();
+          },
+        },
+      ]
+    );
   }
 
   async function share(asset: NativeMediaAsset) {
@@ -161,6 +228,41 @@ export default function MediaLibraryScreen({ route }: Props) {
         </Pressable>
       </View>
 
+      {progress && (
+        <View style={styles.importStatus}>
+          <Text style={styles.emptyTitle}>
+            {progress.saved} of {progress.total} saved privately
+          </Text>
+          <Text style={styles.muted}>
+            {working
+              ? 'Saving selected media…'
+              : progress.blocked
+                ? 'The server did not confirm an upload intent. End this import and check the library.'
+                : 'Import paused. Retry the same items without starting over. If the upload expired, end this import and check the library.'}
+          </Text>
+          {!working && (
+            <View style={styles.importActions}>
+              {!progress.blocked && (
+                <Pressable
+                  accessibilityRole="button"
+                  style={styles.secondaryButton}
+                  onPress={() => void retryBatch()}
+                >
+                  <Text style={styles.secondaryButtonText}>Resume import</Text>
+                </Pressable>
+              )}
+              <Pressable
+                accessibilityRole="button"
+                style={styles.secondaryButton}
+                onPress={discardBatch}
+              >
+                <Text style={styles.secondaryButtonText}>End import</Text>
+              </Pressable>
+            </View>
+          )}
+        </View>
+      )}
+
       {pets.length > 1 && (
         <FlatList
           horizontal
@@ -171,9 +273,9 @@ export default function MediaLibraryScreen({ route }: Props) {
           renderItem={({ item }) => (
             <Pressable
               onPress={() => choosePet(item.id)}
-              disabled={working}
+              disabled={working || Boolean(progress)}
               accessibilityRole="button"
-              accessibilityState={{ selected: item.id === petId, disabled: working }}
+              accessibilityState={{ selected: item.id === petId, disabled: working || Boolean(progress) }}
               style={[styles.petPill, item.id === petId && styles.petPillSelected]}
             >
               <Text style={[styles.petPillText, item.id === petId && styles.petPillTextSelected]}>{item.name}</Text>
@@ -276,6 +378,8 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, backgroundColor: '#fbfaf8' },
   header: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 12, flexDirection: 'row', alignItems: 'center', gap: 14 },
   headerCopy: { flex: 1 },
+  importStatus: { padding: 16, marginHorizontal: 20, marginBottom: 12, backgroundColor: '#fff', borderRadius: 14 },
+  importActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   eyebrow: { fontSize: 10, fontWeight: '700', letterSpacing: 1.6, color: '#7c5ce7' },
   title: { marginTop: 4, fontSize: 24, fontWeight: '800', color: '#232329' },
   subtitle: { marginTop: 5, fontSize: 13, lineHeight: 18, color: '#71717a' },
