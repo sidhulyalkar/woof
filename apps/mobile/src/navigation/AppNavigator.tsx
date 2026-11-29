@@ -56,7 +56,7 @@ export type RootStackParamList = {
   Map: undefined;
   Pets: undefined;
   Goals: undefined;
-  Library: undefined;
+  Library: { preferredPetId?: string } | undefined;
   Profile: undefined;
   Skillcraft: undefined;
   Packs: undefined;

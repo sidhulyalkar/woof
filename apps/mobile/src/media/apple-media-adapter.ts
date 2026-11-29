@@ -2,7 +2,12 @@ import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import * as Sharing from 'expo-sharing';
-import { nativeMediaLibraryApi, type NativeMediaAsset } from '../api/media-library';
+import {
+  nativeMediaLibraryApi,
+  type NativeMediaAsset,
+  type NativeMediaUploadIntent,
+} from '../api/media-library';
+import { runPrivateUploadBatch, type UploadBatch } from './private-upload-batch';
 
 export type ApplePickedPetMedia = {
   uri: string;
@@ -75,36 +80,43 @@ export async function pickApplePetMedia(maxItems = 20): Promise<ApplePickedPetMe
   return normalized;
 }
 
-/** Uploads directly from the local iOS file URI to the short-lived private object URL. */
-export async function keepAppleMediaPrivately(input: {
-  petId: string;
-  items: ApplePickedPetMedia[];
-  tags?: string[];
-  linkedObservationId?: string;
-}) {
-  const saved: NativeMediaAsset[] = [];
-  for (const item of input.items.slice(0, 20)) {
-    const intent = await nativeMediaLibraryApi.createUploadIntent({
-      petId: input.petId,
-      filename: item.filename,
-      mimeType: item.mimeType,
-      sizeBytes: item.sizeBytes,
-      source: 'apple-photos-picker',
-      tags: input.tags,
-      linkedObservationId: input.linkedObservationId,
-    });
+export type AppleMediaBatch = UploadBatch<ApplePickedPetMedia, NativeMediaUploadIntent>;
 
-    const upload = await FileSystem.uploadAsync(intent.uploadUrl, item.uri, {
-      httpMethod: 'PUT',
-      uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-      headers: intent.requiredHeaders,
-    });
-    if (upload.status < 200 || upload.status >= 300) {
-      throw new Error(`Private media upload failed (${upload.status}).`);
-    }
-    saved.push(await nativeMediaLibraryApi.completeUpload(intent.assetId));
-  }
-  return saved;
+/** Resume the same selected batch; never replay a completed item or mint a new intent on retry. */
+export async function keepAppleMediaPrivately(
+  batch: AppleMediaBatch,
+  active: () => boolean,
+  onProgress: () => void
+) {
+  await runPrivateUploadBatch(
+    batch,
+    {
+      createIntent: (petId, item) =>
+        nativeMediaLibraryApi.createUploadIntent({
+          petId,
+          filename: item.filename,
+          mimeType: item.mimeType,
+          sizeBytes: item.sizeBytes,
+          source: 'apple-photos-picker',
+          tags: ['apple photos'],
+        }),
+      put: async (intent, item) => {
+        const upload = await FileSystem.uploadAsync(intent.uploadUrl, item.uri, {
+          httpMethod: 'PUT',
+          uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+          headers: intent.requiredHeaders,
+        });
+        if (upload.status < 200 || upload.status >= 300) {
+          throw new Error('Private media upload failed');
+        }
+      },
+      complete: async (intent) => {
+        await nativeMediaLibraryApi.completeUpload(intent.assetId);
+      },
+    },
+    active,
+    onProgress
+  );
 }
 
 function utiFor(mimeType: string) {
