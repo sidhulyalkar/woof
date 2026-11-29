@@ -33,6 +33,12 @@ import {
   type MediaTag,
 } from './media-library.types';
 
+const PRIVATE_UPLOAD_PRIVACY = {
+  visibility: 'PRIVATE',
+  objectKeyExposedToOtherUsers: false,
+  note: 'Upload goes directly to private object storage. Completing the upload verifies the stored object before it appears in the library.',
+} as const;
+
 const GOOGLE_PICKER_BASE = 'https://photospicker.googleapis.com/v1';
 const GOOGLE_LIBRARY_BASE = 'https://photoslibrary.googleapis.com/v1';
 const DEFAULT_IMAGE_MAX = 25 * 1024 * 1024;
@@ -153,6 +159,7 @@ export class MediaLibraryService {
           requiredHeaders: {},
           status: existing.status,
           replayed: true,
+          privacy: PRIVATE_UPLOAD_PRIVACY,
         };
       }
       this.assertStorageReady();
@@ -172,6 +179,7 @@ export class MediaLibraryService {
         requiredHeaders: upload.requiredHeaders,
         status: existing.status,
         replayed: true,
+        privacy: PRIVATE_UPLOAD_PRIVACY,
       };
     });
   }
@@ -241,11 +249,7 @@ export class MediaLibraryService {
       requiredHeaders: upload.requiredHeaders,
       status: 'PENDING',
       replayed: false,
-      privacy: {
-        visibility: 'PRIVATE',
-        objectKeyExposedToOtherUsers: false,
-        note: 'Upload goes directly to private object storage. Completing the upload verifies the stored object before it appears in the library.',
-      },
+      privacy: PRIVATE_UPLOAD_PRIVACY,
     };
   }
 
