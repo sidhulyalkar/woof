@@ -46,6 +46,9 @@ detect_lan_ip() {
   return 1
 }
 
+# pnpm 8 forwards an explicit argument separator to package scripts.
+if [[ "${1:-}" == "--" ]]; then shift; fi
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --api-url)
