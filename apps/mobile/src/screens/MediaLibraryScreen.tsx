@@ -23,13 +23,16 @@ import {
   type AppleMediaBatch,
 } from '../media/apple-media-adapter';
 import { createUploadBatch, uploadProgress } from '../media/private-upload-batch';
-import type { Pet } from '../types';
+import type { OwnedPet } from '../api/pets';
+import { useAuth } from '../contexts/AuthContext';
 
 type Props = StackScreenProps<RootStackParamList, 'Library'>;
 
 export default function MediaLibraryScreen({ route }: Props) {
   const preferredPetId = route.params?.preferredPetId;
-  const [pets, setPets] = useState<Pet[]>([]);
+  const { user } = useAuth();
+  const ownerId = user?.id;
+  const [pets, setPets] = useState<OwnedPet[]>([]);
   const [petId, setPetId] = useState('');
   const [assets, setAssets] = useState<NativeMediaAsset[]>([]);
   const [loading, setLoading] = useState(true);
@@ -39,6 +42,7 @@ export default function MediaLibraryScreen({ route }: Props) {
   const [libraryError, setLibraryError] = useState<string | null>(null);
   const [petsError, setPetsError] = useState(false);
   const requestRef = useRef(0);
+  const petRequestRef = useRef(0);
   const workingRef = useRef(false);
   const mountedRef = useRef(true);
   const batchRef = useRef<AppleMediaBatch | null>(null);
@@ -80,26 +84,35 @@ export default function MediaLibraryScreen({ route }: Props) {
   }, [petId]);
 
   const loadPets = useCallback(async () => {
+    const requestId = ++petRequestRef.current;
     setLoading(true);
     setPetsError(false);
+    setPets([]);
+    setPetId('');
     try {
-      const response = await petsApi.getPets();
-      setPets(response.pets);
+      if (!ownerId) throw new Error('No authenticated owner');
+      const response = await petsApi.getMine();
+      if (!mountedRef.current || requestId !== petRequestRef.current) return;
+      const rows = response.pets.filter((pet) => pet.ownerId === ownerId);
+      setPets(rows);
       setPetId(
-        response.pets.find((pet) => pet.id === preferredPetId)?.id ??
-          (response.pets.length === 1 ? response.pets[0].id : '')
+        preferredPetId
+          ? (rows.find((pet) => pet.id === preferredPetId)?.id ?? '')
+          : (rows.length === 1 ? rows[0].id : '')
       );
     } catch {
+      if (!mountedRef.current || requestId !== petRequestRef.current) return;
       setPets([]);
       setPetId('');
       setPetsError(true);
     } finally {
-      setLoading(false);
+      if (mountedRef.current && requestId === petRequestRef.current) setLoading(false);
     }
-  }, [preferredPetId]);
+  }, [ownerId, preferredPetId]);
 
   useEffect(() => {
     void loadPets();
+    return () => { petRequestRef.current += 1; };
   }, [loadPets]);
 
   useEffect(() => {
@@ -110,7 +123,7 @@ export default function MediaLibraryScreen({ route }: Props) {
   }, [refresh]);
 
   function choosePet(nextPetId: string) {
-    if (workingRef.current || batchRef.current || nextPetId === petId) return;
+    if (workingRef.current || batchRef.current || nextPetId === petId || !pets.some((pet) => pet.id === nextPetId)) return;
     requestRef.current += 1;
     setAssets([]);
     setAssetsScope('');
@@ -266,7 +279,7 @@ export default function MediaLibraryScreen({ route }: Props) {
         </View>
       )}
 
-      {pets.length > 1 && (
+      {(pets.length > 1 || (pets.length === 1 && !petId)) && (
         <FlatList
           horizontal
           data={pets}
