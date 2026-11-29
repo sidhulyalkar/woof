@@ -14,7 +14,11 @@ Foreign keys cascade on account or pet deletion. No raw audio, provider secrets,
 public publication, game currency, canonical CareEvent or automated evidence
 writes. Story feature gate and JWT required.
 
-This backend foundation does not yet render notes in Story or support editing,
-raw-audio playback, native capture or provider provenance receipts. Deleted
+The web standalone notes surface at /journey/notes supports typed capture, explicit
+owned pet selection, paginated history and confirmed deletion. A failed save freezes
+the original request until retry or explicit abandonment, preventing duplicate
+creation in the current session. It is not yet a durable offline queue. Notes
+are not yet interleaved in Story, editable after saving, or linked to raw audio,
+native capture or provider provenance receipts. Deleted
 request IDs are not tombstoned. Verify real PostgreSQL migration and concurrent
 request replay; mocked tests do not establish database concurrency behavior.
