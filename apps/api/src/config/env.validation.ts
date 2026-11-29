@@ -22,6 +22,8 @@ const envSchema = z.object({
   AWS_REGION: z.string().optional(),
   ENABLE_ADVENTURE_SYSTEM: z.enum(['true', 'false']).optional(),
   ENABLE_DOGOS_AUTOPILOT: z.enum(['true', 'false']).optional(),
+  ENABLE_STORY_VOICE_NOTES: z.enum(['true', 'false']).default('false'),
+  CARTESIA_API_KEY: z.string().min(1).optional(),
   ENABLE_DOGOS_OUR_STORY: z.enum(['true', 'false']).optional(),
   ENABLE_DOGOS_CONNECTORS: z.enum(['true', 'false']).optional(),
   ENABLE_DOGOS_CONCIERGE: z.enum(['true', 'false']).optional(),
@@ -109,6 +111,10 @@ export function validateEnvironment(config: Record<string, unknown>) {
   }
 
   const env = parsed.data;
+
+  if (env.ENABLE_STORY_VOICE_NOTES === 'true' && !env.CARTESIA_API_KEY?.trim()) {
+    throw new Error('CARTESIA_API_KEY is required when Story voice notes are enabled');
+  }
 
   if (env.CONNECTOR_CREDENTIALS_KEY && !connectorKeyIsValid(env.CONNECTOR_CREDENTIALS_KEY)) {
     throw new Error('CONNECTOR_CREDENTIALS_KEY must decode to exactly 32 bytes');
