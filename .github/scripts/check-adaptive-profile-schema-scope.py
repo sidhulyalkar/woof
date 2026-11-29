@@ -32,8 +32,41 @@ def projection(source: str) -> dict[str, tuple[str, ...]]:
     return result
 
 
+def self_test() -> None:
+    original = """model AdaptiveProfileEvidence {
+  id String @id
+}
+model AdaptiveProfileQuestionResponse {
+  id String @id
+}
+model User {
+  evidence AdaptiveProfileEvidence[]
+}
+model MediaAsset {
+  id String @id
+}
+"""
+    expected = projection(original)
+    assert expected == projection(original.replace(
+        "model MediaAsset {", "model MediaAsset {\n  requestId String?"
+    ))
+    assert expected != projection(original.replace(
+        "model AdaptiveProfileEvidence {", "model AdaptiveProfileEvidence {\n  confidence Float"
+    ))
+    assert expected != projection(original.replace(
+        "evidence AdaptiveProfileEvidence[]", "evidence AdaptiveProfileEvidence?"
+    ))
+    try:
+        projection(original.replace("model AdaptiveProfileEvidence {", "model Other {"))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Missing owned model must fail closed")
+
+
 def main() -> int:
     try:
+        self_test()
         base = sys.argv[1]
         merge_base = subprocess.check_output(
             ["git", "merge-base", base, "HEAD"], text=True
@@ -45,7 +78,7 @@ def main() -> int:
             ["git", "show", f"HEAD:{SCHEMA}"], text=True
         )
         return int(projection(before) != projection(after))
-    except (IndexError, ValueError, subprocess.CalledProcessError) as exc:
+    except (AssertionError, IndexError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"Cannot establish profile schema ownership: {exc}", file=sys.stderr)
         return 2
 
