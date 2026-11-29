@@ -143,7 +143,10 @@ export default function MediaLibraryScreen({ route }: Props) {
     try {
       const picked = await pickApplePetMedia(20);
       if (!picked.length || !mountedRef.current) return;
-      const batch: AppleMediaBatch = createUploadBatch(petId, picked);
+      const batch: AppleMediaBatch = createUploadBatch<
+        AppleMediaBatch['entries'][number]['item'],
+        NonNullable<AppleMediaBatch['entries'][number]['intent']>
+      >(petId, picked);
       batchRef.current = batch;
       await resumeBatch(batch);
     } catch {

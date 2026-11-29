@@ -22,7 +22,20 @@ icon rather than sending video originals to an image renderer.
 - Android: library read remains available; Apple-only import/share controls are
   disabled or absent, not represented as working Android integrations.
 
-This increment does not implement offline upload persistence, atomic batch retry,
-capture timestamps, captions, direct camera capture, workout imports, or photo
-analysis. A partial upload may have succeeded; check the library before retrying.
-Physical-device and real-object-storage acceptance are outstanding.
+## In-session upload checkpoint
+
+A selected batch now owns its pet identity and a per-item stage: NEW, REQUESTING,
+UPLOAD, COMPLETE, SAVED. Replays skip saved items and reuse known intents. A lost
+intent response is ambiguous and blocks retry rather than creating another intent.
+A failed PUT repeats the same signed upload; a failed completion repeats only the
+same asset ID. An expired intent is not automatically replaced. The owner may end
+an import after acknowledging that completed or ambiguous items may already exist.
+No new network stage starts after the screen unmounts. A request already in flight
+may still complete.
+
+Behavioral tests exercise failed completion, interrupted PUT, ambiguous intent and
+session termination using a fake transport. Real object storage, picker, and
+physical iPhone acceptance remain outstanding. The checkpoint is memory-only:
+leaving the screen or killing the app loses it. Durable recovery, server intent
+idempotency, cleanup of abandoned intents, capture timestamps, captions, direct
+camera capture, workout import, and photo analysis remain future work.
