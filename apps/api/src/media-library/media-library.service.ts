@@ -1,11 +1,13 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { createHash } from 'crypto';
 import { Prisma } from '@woof/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
@@ -30,6 +32,12 @@ import {
   type MediaSource,
   type MediaTag,
 } from './media-library.types';
+
+const PRIVATE_UPLOAD_PRIVACY = {
+  visibility: 'PRIVATE',
+  objectKeyExposedToOtherUsers: false,
+  note: 'Upload goes directly to private object storage. Completing the upload verifies the stored object before it appears in the library.',
+} as const;
 
 const GOOGLE_PICKER_BASE = 'https://photospicker.googleapis.com/v1';
 const GOOGLE_LIBRARY_BASE = 'https://photoslibrary.googleapis.com/v1';
@@ -110,11 +118,83 @@ export class MediaLibraryService {
   }
 
   async createUploadIntent(userId: string, dto: CreateMediaUploadIntentDto) {
-    await this.requireOwnedPet(userId, dto.petId);
+    if (!dto.requestId) return this.reserveUpload(this.prisma, userId, dto);
+    const requestId = dto.requestId.toLowerCase();
+    const digest = createHash('sha256')
+      .update(JSON.stringify([
+        dto.petId,
+        dto.filename,
+        dto.mimeType,
+        dto.sizeBytes,
+        dto.capturedAt ?? null,
+        dto.source ?? 'device-picker',
+        dto.albumIds ?? [],
+        dto.tags ?? [],
+        dto.linkedObservationId ?? null,
+      ]))
+      .digest('hex');
+
+    return this.prisma.$transaction(async (tx) => {
+      const lockKey = `woof-media-upload:${userId}`;
+      await tx.$queryRaw<Array<{ acquired: number }>>(Prisma.sql`
+        WITH lock_row AS MATERIALIZED (
+          SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))
+        )
+        SELECT 1::int AS acquired FROM lock_row
+      `);
+      await this.requireOwnedPet(userId, dto.petId, tx);
+      const existing = await tx.mediaAsset.findFirst({
+        where: { ownerId: userId, uploadRequestId: requestId },
+      });
+      if (!existing) return this.reserveUpload(tx, userId, dto, { requestId, digest });
+      if (existing.uploadRequestDigest !== digest) {
+        throw new ConflictException('Upload request identity was already used for different media metadata');
+      }
+      const remaining = Math.floor(((existing.uploadExpiresAt?.getTime() ?? 0) - Date.now()) / 1000);
+      if (existing.status !== 'PENDING' || remaining < 60) {
+        return {
+          assetId: existing.id,
+          uploadUrl: null,
+          expiresIn: 0,
+          requiredHeaders: {},
+          status: existing.status,
+          replayed: true,
+          privacy: PRIVATE_UPLOAD_PRIVACY,
+        };
+      }
+      this.assertStorageReady();
+      const upload = await this.storage.createPrivateUploadIntent({
+        filename: existing.filename,
+        folder: `private/media/${userId}/${existing.petId}`,
+        contentType: existing.mimeType,
+        expectedSizeBytes: Number(existing.sizeBytes),
+        existingKey: existing.storageKey,
+        expiresIn: remaining,
+        createOnly: true,
+      });
+      return {
+        assetId: existing.id,
+        uploadUrl: upload.uploadUrl,
+        expiresIn: upload.expiresIn,
+        requiredHeaders: upload.requiredHeaders,
+        status: existing.status,
+        replayed: true,
+        privacy: PRIVATE_UPLOAD_PRIVACY,
+      };
+    });
+  }
+
+  private async reserveUpload(
+    db: Prisma.TransactionClient,
+    userId: string,
+    dto: CreateMediaUploadIntentDto,
+    receipt?: { requestId: string; digest: string }
+  ) {
+    await this.requireOwnedPet(userId, dto.petId, db);
     this.assertStorageReady();
     this.assertAllowedMedia(dto.mimeType, dto.sizeBytes);
-    await this.enforceQuota(userId, dto.sizeBytes);
-    const albumIds = await this.validateAlbumIds(userId, dto.petId, dto.albumIds ?? []);
+    await this.enforceQuota(userId, dto.sizeBytes, db);
+    const albumIds = await this.validateAlbumIds(userId, dto.petId, dto.albumIds ?? [], db);
     const source = dto.source ?? 'device-picker';
     const upload = await this.storage.createPrivateUploadIntent({
       filename: dto.filename,
@@ -122,9 +202,10 @@ export class MediaLibraryService {
       contentType: dto.mimeType,
       expectedSizeBytes: dto.sizeBytes,
       expiresIn: 900,
+      ...(receipt ? { createOnly: true } : {}),
     });
 
-    const asset = await this.prisma.mediaAsset.create({
+    const asset = await db.mediaAsset.create({
       data: {
         ownerId: userId,
         petId: dto.petId,
@@ -149,12 +230,13 @@ export class MediaLibraryService {
           ...(dto.tags ?? []).map((label) => ({ label, source: 'owner' as const })),
         ]) as Prisma.InputJsonValue,
         linkedObservationIds: dto.linkedObservationId ? [dto.linkedObservationId] : [],
+        ...(receipt ? { uploadRequestId: receipt.requestId, uploadRequestDigest: receipt.digest } : {}),
         uploadExpiresAt: new Date(Date.now() + upload.expiresIn * 1000),
       },
     });
 
     if (albumIds.length) {
-      await this.prisma.mediaAlbumAsset.createMany({
+      await db.mediaAlbumAsset.createMany({
         data: albumIds.map((albumId) => ({ albumId, assetId: asset.id })),
         skipDuplicates: true,
       });
@@ -165,11 +247,9 @@ export class MediaLibraryService {
       uploadUrl: upload.uploadUrl,
       expiresIn: upload.expiresIn,
       requiredHeaders: upload.requiredHeaders,
-      privacy: {
-        visibility: 'PRIVATE',
-        objectKeyExposedToOtherUsers: false,
-        note: 'Upload goes directly to private object storage. Completing the upload verifies the stored object before it appears in the library.',
-      },
+      status: 'PENDING',
+      replayed: false,
+      privacy: PRIVATE_UPLOAD_PRIVACY,
     };
   }
 
@@ -700,18 +780,23 @@ export class MediaLibraryService {
     };
   }
 
-  private async validateAlbumIds(userId: string, petId: string, albumIds: string[]) {
+  private async validateAlbumIds(
+    userId: string,
+    petId: string,
+    albumIds: string[],
+    db: Prisma.TransactionClient = this.prisma
+  ) {
     const unique = [...new Set(albumIds.filter((id) => !id.startsWith('smart:')))].slice(0, 12);
     if (!unique.length) return [];
-    const count = await this.prisma.mediaAlbum.count({
+    const count = await db.mediaAlbum.count({
       where: { id: { in: unique }, ownerId: userId, petId },
     });
     if (count !== unique.length) throw new ForbiddenException('One or more albums are unavailable');
     return unique;
   }
 
-  private async storageUsage(userId: string) {
-    const aggregate = await this.prisma.mediaAsset.aggregate({
+  private async storageUsage(userId: string, db: Prisma.TransactionClient = this.prisma) {
+    const aggregate = await db.mediaAsset.aggregate({
       where: { ownerId: userId, status: { in: ['PENDING', 'READY'] } },
       _sum: { sizeBytes: true },
     });
@@ -721,8 +806,12 @@ export class MediaLibraryService {
     };
   }
 
-  private async enforceQuota(userId: string, incomingBytes: number) {
-    const usage = await this.storageUsage(userId);
+  private async enforceQuota(
+    userId: string,
+    incomingBytes: number,
+    db: Prisma.TransactionClient = this.prisma
+  ) {
+    const usage = await this.storageUsage(userId, db);
     if (usage.usedBytes + incomingBytes > this.userQuotaBytes) {
       throw new BadRequestException('This upload would exceed the private media storage quota');
     }
@@ -818,8 +907,12 @@ export class MediaLibraryService {
     return asset as AssetRecord;
   }
 
-  private async requireOwnedPet(userId: string, petId: string) {
-    const pet = await this.prisma.pet.findFirst({
+  private async requireOwnedPet(
+    userId: string,
+    petId: string,
+    db: Prisma.TransactionClient = this.prisma
+  ) {
+    const pet = await db.pet.findFirst({
       where: { id: petId, ownerId: userId },
       select: { id: true, name: true, species: true },
     });

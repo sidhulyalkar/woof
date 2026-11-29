@@ -20,6 +20,10 @@ export class CreateMediaUploadIntentDto {
   @IsPetIdentifier()
   petId!: string;
 
+  @IsOptional()
+  @IsUUID('4')
+  requestId?: string;
+
   @IsString()
   @MaxLength(240)
   filename!: string;

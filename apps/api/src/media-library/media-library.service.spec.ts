@@ -37,7 +37,8 @@ function pendingAsset() {
 }
 
 function makePrisma() {
-  return {
+  const prisma = {
+    $queryRaw: jest.fn().mockResolvedValue([{ acquired: 1 }]),
     pet: {
       findFirst: jest.fn().mockResolvedValue({ id: 'pet-1', name: 'Nova', species: 'DOG' }),
     },
@@ -71,8 +72,11 @@ function makePrisma() {
     },
     $transaction: jest
       .fn()
-      .mockImplementation((operations: Array<Promise<unknown>>) => Promise.all(operations)),
+      .mockImplementation((operations: Array<Promise<unknown>> | ((tx: unknown) => unknown)) =>
+        typeof operations === 'function' ? operations(prisma) : Promise.all(operations)
+      ),
   };
+  return prisma;
 }
 
 function makeStorage() {
@@ -149,6 +153,68 @@ describe('MediaLibraryService', () => {
     expect(result.uploadUrl).toBe('https://private-storage.example/signed-put');
     expect(result.privacy.visibility).toBe('PRIVATE');
     expect(prisma.telemetry.create).not.toHaveBeenCalled();
+  });
+
+  it('reserves once and re-signs only the same pending object on exact request replay', async () => {
+    const { service, prisma, storage } = makeService();
+    const dto = {
+      petId: 'pet-1',
+      filename: 'nova.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: 1024,
+      requestId: '22222222-2222-4222-8222-222222222222',
+    };
+    prisma.mediaAsset.findFirst.mockResolvedValueOnce(null);
+    await service.createUploadIntent('user-1', dto);
+    const data = prisma.mediaAsset.create.mock.calls[0][0].data;
+    prisma.mediaAsset.findFirst.mockResolvedValue({
+      ...pendingAsset(),
+      ...data,
+      uploadExpiresAt: new Date(Date.now() + 300_000),
+    });
+    const replay = await service.createUploadIntent('user-1', dto);
+    expect(replay.assetId).toBe(pendingAsset().id);
+    expect(replay.replayed).toBe(true);
+    expect(prisma.mediaAsset.create).toHaveBeenCalledTimes(1);
+    expect(prisma.mediaAsset.aggregate).toHaveBeenCalledTimes(1);
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(2);
+    expect(storage.createPrivateUploadIntent).toHaveBeenLastCalledWith(
+      expect.objectContaining({ existingKey: pendingAsset().storageKey, createOnly: true })
+    );
+    await expect(service.createUploadIntent('user-1', { ...dto, sizeBytes: 2048 })).rejects.toThrow(
+      'different media metadata'
+    );
+    expect(storage.createPrivateUploadIntent).toHaveBeenCalledTimes(2);
+  });
+
+  it('never issues a new PUT for a ready or expired keyed upload', async () => {
+    const { service, prisma, storage } = makeService();
+    const dto = {
+      petId: 'pet-1',
+      filename: 'nova.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: 1024,
+      requestId: '22222222-2222-4222-8222-222222222222',
+    };
+    prisma.mediaAsset.findFirst.mockResolvedValueOnce(null);
+    await service.createUploadIntent('user-1', dto);
+    const data = prisma.mediaAsset.create.mock.calls[0][0].data;
+    for (const status of ['READY', 'PENDING', 'FAILED']) {
+      prisma.mediaAsset.findFirst.mockResolvedValue({
+        ...pendingAsset(),
+        ...data,
+        status,
+        uploadExpiresAt: new Date(Date.now() - 1000),
+      });
+      expect(await service.createUploadIntent('user-1', dto)).toMatchObject({
+        assetId: pendingAsset().id,
+        uploadUrl: null,
+        status,
+        replayed: true,
+      });
+    }
+    expect(storage.createPrivateUploadIntent).toHaveBeenCalledTimes(1);
+    expect(prisma.mediaAsset.create).toHaveBeenCalledTimes(1);
   });
 
   it('recovers a verified upload after the signed PUT window expires', async () => {
