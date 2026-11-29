@@ -55,6 +55,7 @@ model User {
   eventRsvps                EventRSVP[]                @relation("EventRSVPs")
   eventFeedbacks            EventFeedback[]            @relation("EventFeedbacks")
   locationPings             LocationPing[]             @relation("UserLocationPings")
+  journalNotes              JournalNote[]
   mediaAssets               MediaAsset[]
   mediaAlbums               MediaAlbum[]
   mediaExternalReferences   MediaExternalReference[]
@@ -94,6 +95,7 @@ model Pet {
   edgesA                  PetEdge[]                @relation("PetA")
   edgesB                  PetEdge[]                @relation("PetB")
   verifications           Verification[]           @relation("PetVerifications")
+  journalNotes            JournalNote[]
   mediaAssets             MediaAsset[]
   mediaAlbums             MediaAlbum[]
   mediaExternalReferences MediaExternalReference[]
@@ -971,6 +973,25 @@ model BlockedUser {
 // ============================================
 // PRIVATE PET MEDIA LIBRARY
 // ============================================
+
+model JournalNote {
+  id          String   @id @default(uuid())
+  ownerId     String   @map("owner_id")
+  petId       String   @map("pet_id")
+  requestId   String   @map("request_id")
+  inputDigest String   @map("input_digest")
+  text        String
+  source      String
+  occurredAt  DateTime @map("occurred_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  pet   Pet  @relation(fields: [petId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, requestId])
+  @@index([ownerId, petId, occurredAt(sort: Desc), id(sort: Desc)])
+  @@map("journal_notes")
+}
 
 model MediaAsset {
   id                   String    @id @default(uuid())
