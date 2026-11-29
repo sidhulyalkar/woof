@@ -11,10 +11,13 @@ const dto = {
 function harness() {
   let saved: Record<string, unknown> | undefined;
   const prisma = {
+    $queryRaw: jest.fn().mockResolvedValue([{ acquired: 1 }]),
+    $transaction: jest.fn().mockImplementation((fn: (tx: unknown) => unknown) => fn(prisma)),
     pet: { findFirst: jest.fn().mockResolvedValue({ id: 'pet-1' }) },
     journalNote: {
-      upsert: jest.fn().mockImplementation(({ create }) => {
-        saved ??= { ...create, id: 'note-1', createdAt: new Date() };
+      findUnique: jest.fn().mockImplementation(() => Promise.resolve(saved ?? null)),
+      create: jest.fn().mockImplementation(({ data }) => {
+        saved = { ...data, id: 'note-1', createdAt: new Date() };
         return Promise.resolve(saved);
       }),
       findFirst: jest.fn().mockResolvedValue(null),
@@ -30,7 +33,7 @@ describe('JournalNotesService', () => {
     const { prisma, service } = harness();
     prisma.pet.findFirst.mockResolvedValue(null);
     await expect(service.create('owner-1', dto)).rejects.toThrow('Dog not found');
-    expect(prisma.journalNote.upsert).not.toHaveBeenCalled();
+    expect(prisma.journalNote.create).not.toHaveBeenCalled();
   });
 
   it('replays the same reviewed note and rejects conflicting request reuse', async () => {
@@ -41,10 +44,13 @@ describe('JournalNotesService', () => {
     expect(first.text).toBe('Returned on my recall cue.');
     expect(first.visibility).toBe('PRIVATE');
     expect(first).not.toHaveProperty('inputDigest');
-    expect(prisma.journalNote.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: { ownerId_requestId: { ownerId: 'owner-1', requestId: dto.requestId } },
-      update: {},
-    }));
+    expect(prisma.journalNote.create).toHaveBeenCalledTimes(1);
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(2);
+    expect(prisma.journalNote.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { ownerId_requestId: { ownerId: 'owner-1', requestId: dto.requestId } },
+      })
+    );
     await expect(service.create('owner-1', { ...dto, text: 'Different' })).rejects.toThrow(
       'different note'
     );
@@ -53,7 +59,7 @@ describe('JournalNotesService', () => {
   it('rejects blank notes without creating a record', async () => {
     const { service, prisma } = harness();
     await expect(service.create('owner-1', { ...dto, text: '   ' })).rejects.toThrow('before saving');
-    expect(prisma.journalNote.upsert).not.toHaveBeenCalled();
+    expect(prisma.journalNote.create).not.toHaveBeenCalled();
   });
 
   it('scopes list and cursor lookup to the authenticated owner and selected dog', async () => {

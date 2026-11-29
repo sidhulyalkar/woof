@@ -40,19 +40,44 @@ export class JournalNotesService {
     const now = new Date();
     const occurredAt = suppliedTime && suppliedTime <= now ? suppliedTime : now;
 
-    // A single native database upsert, backed by the owner/request unique index.
-    // Never modify a previously saved note on retry.
-    const row = await this.prisma.journalNote.upsert({
-      where: { ownerId_requestId: { ownerId, requestId } },
-      create: { ownerId, petId: dto.petId, requestId, inputDigest, text, source: dto.source, occurredAt },
-      update: {},
-      select: { ...select, inputDigest: true },
+    const row = await this.prisma.$transaction(async (tx) => {
+      const lockKey = `woof-journal-note:${ownerId}:${requestId}`;
+      await tx.$queryRaw<Array<{ acquired: number }>>(Prisma.sql`
+        WITH lock_row AS MATERIALIZED (
+          SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))
+        )
+        SELECT 1::int AS acquired FROM lock_row
+      `);
+      const existing = await tx.journalNote.findUnique({
+        where: { ownerId_requestId: { ownerId, requestId } },
+        select: { ...select, inputDigest: true },
+      });
+      if (existing) return existing;
+      return tx.journalNote.create({
+        data: {
+          ownerId,
+          petId: dto.petId,
+          requestId,
+          inputDigest,
+          text,
+          source: dto.source,
+          occurredAt,
+        },
+        select: { ...select, inputDigest: true },
+      });
     });
     if (row.inputDigest !== inputDigest) {
       throw new ConflictException('Journal request was already used for a different note');
     }
-    const { inputDigest: _digest, ...note } = row;
-    return { ...note, visibility: 'PRIVATE' as const };
+    return {
+      id: row.id,
+      petId: row.petId,
+      text: row.text,
+      source: row.source,
+      occurredAt: row.occurredAt,
+      createdAt: row.createdAt,
+      visibility: 'PRIVATE' as const,
+    };
   }
 
   async list(ownerId: string, dto: ListJournalNotesDto) {
