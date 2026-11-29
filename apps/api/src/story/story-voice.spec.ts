@@ -1,5 +1,10 @@
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import * as request from 'supertest';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { StoryEnabledGuard } from './story-enabled.guard';
 import { ConfigService } from '@nestjs/config';
-import { StoryVoiceService } from './story-voice';
+import { StoryVoiceController, StoryVoiceService } from './story-voice';
 
 function service(enabled = true) {
   const config = {
@@ -55,5 +60,56 @@ describe('StoryVoiceService', () => {
   it('does not reveal upstream response or credential details on failure', async () => {
     jest.spyOn(global, 'fetch').mockRejectedValue(new Error('test-secret private note'));
     await expect(service().transcribe(file())).rejects.toThrow('Voice transcription unavailable');
+  });
+});
+
+describe('StoryVoiceController multipart boundary', () => {
+  let app: INestApplication;
+  const transcribe = jest.fn().mockResolvedValue({ text: 'Reviewed draft' });
+
+  beforeAll(async () => {
+    const module = await Test.createTestingModule({
+      controllers: [StoryVoiceController],
+      providers: [{ provide: StoryVoiceService, useValue: { transcribe } }],
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useValue({ canActivate: () => true })
+      .overrideGuard(StoryEnabledGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
+    app = module.createNestApplication();
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  beforeEach(() => transcribe.mockClear());
+
+  it('accepts exactly one multipart audio file', async () => {
+    await request(app.getHttpServer())
+      .post('/story/voice/transcribe')
+      .attach('file', Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 1]), {
+        filename: 'note.webm',
+        contentType: 'audio/webm',
+      })
+      .expect(201)
+      .expect({ text: 'Reviewed draft' });
+    expect(transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects unexpected fields and extra files before calling transcription', async () => {
+    await request(app.getHttpServer())
+      .post('/story/voice/transcribe')
+      .field('unexpected', 'value')
+      .attach('file', Buffer.from('audio'), 'note.webm')
+      .expect(400);
+    await request(app.getHttpServer())
+      .post('/story/voice/transcribe')
+      .attach('file', Buffer.from('audio'), 'note.webm')
+      .attach('file', Buffer.from('extra'), 'extra.webm')
+      .expect(400);
+    expect(transcribe).not.toHaveBeenCalled();
   });
 });

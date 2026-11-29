@@ -135,6 +135,13 @@ export default function JourneyPage() {
                 <Button asChild>
                   <Link href="/activity">Do something together</Link>
                 </Button>
+                <Button
+                  variant="outline"
+                  className="bg-transparent"
+                  onClick={() => window.location.assign('/journey/notes')}
+                >
+                  Write or speak a private note
+                </Button>
                 <Button variant="outline" asChild className="bg-transparent">
                   <Link href="/library">
                     <Camera className="mr-2 h-4 w-4" aria-hidden="true" />

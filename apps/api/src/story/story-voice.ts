@@ -104,7 +104,7 @@ export class StoryVoiceController {
   @Post('transcribe')
   @Throttle({ long: { limit: 6, ttl: 60_000 } })
   @UseInterceptors(
-    FileInterceptor('file', { limits: { fileSize: MAX_BYTES, files: 1, fields: 0, parts: 1 } })
+    FileInterceptor('file', { limits: { fileSize: MAX_BYTES, files: 1, fields: 0, parts: 2 } })
   )
   transcribe(@UploadedFile() file?: Express.Multer.File) {
     return this.voice.transcribe(file);

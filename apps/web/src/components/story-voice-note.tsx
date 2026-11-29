@@ -8,13 +8,22 @@ import { useAuthStore } from '@/lib/stores/auth-store';
 const MAX_BYTES = 4 * 1024 * 1024;
 const MAX_MS = 60_000;
 
-export function StoryVoiceNote({ onTranscript }: { onTranscript: (text: string) => void }) {
+export function StoryVoiceNote({
+  onTranscript,
+  onCaptureActive,
+  disabled = false,
+}: {
+  onTranscript: (text: string) => void;
+  onCaptureActive?: (active: boolean) => void;
+  disabled?: boolean;
+}) {
   const [available, setAvailable] = useState(false);
   const [recording, setRecording] = useState(false);
   const [starting, setStarting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [clip, setClip] = useState<Blob | null>(null);
   const [message, setMessage] = useState('');
+  const captureActive = useRef(false);
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -65,8 +74,15 @@ export function StoryVoiceNote({ onTranscript }: { onTranscript: (text: string) 
     if (timer.current) clearTimeout(timer.current);
   }
 
+  function releaseCapture() {
+    captureActive.current = false;
+    onCaptureActive?.(false);
+  }
+
   async function start() {
-    if (!validSession() || starting || recording || busy || clip) return;
+    if (!validSession() || disabled || captureActive.current || starting || recording || busy || clip) return;
+    captureActive.current = true;
+    onCaptureActive?.(true);
     setStarting(true);
     setMessage('');
     try {
@@ -107,12 +123,14 @@ export function StoryVoiceNote({ onTranscript }: { onTranscript: (text: string) 
         if (!validSession()) return;
         setRecording(false);
         if (!failed && size > 0) setClip(new Blob(chunks, { type: next.mimeType }));
+        else releaseCapture();
       };
       next.start(250);
       setRecording(true);
       timer.current = setTimeout(stop, MAX_MS);
     } catch {
       stream.current?.getTracks().forEach((track) => track.stop());
+      if (validSession()) releaseCapture();
       if (validSession()) setMessage('Microphone unavailable. Check browser permission, or reopen Story directly after saving any draft. You can still type your note.');
     } finally {
       if (validSession()) setStarting(false);
@@ -135,6 +153,7 @@ export function StoryVoiceNote({ onTranscript }: { onTranscript: (text: string) 
       if (!validSession() || controller.signal.aborted) return;
       onTranscript(result.text);
       setClip(null);
+      releaseCapture();
       setMessage('Review the transcript before saving. Shorten it if needed.');
     } catch {
       if (validSession() && !controller.signal.aborted) setMessage('Transcription failed. Retry or discard the recording.');
@@ -159,12 +178,12 @@ export function StoryVoiceNote({ onTranscript }: { onTranscript: (text: string) 
             <Button size="sm" type="button" disabled={busy} onClick={() => void transcribe()}>
               {busy ? 'Transcribing…' : 'Transcribe with Cartesia'}
             </Button>
-            <Button size="sm" type="button" variant="outline" disabled={busy} onClick={() => setClip(null)}>
+            <Button size="sm" type="button" variant="outline" disabled={busy} onClick={() => { setClip(null); releaseCapture(); }}>
               Discard audio
             </Button>
           </>
         ) : (
-          <Button size="sm" type="button" variant="outline" disabled={starting} onClick={() => void start()}>
+          <Button size="sm" type="button" variant="outline" disabled={disabled || starting} onClick={() => void start()}>
             {starting ? 'Opening microphone…' : 'Record voice note'}
           </Button>
         )}
