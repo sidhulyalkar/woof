@@ -17,7 +17,7 @@ export type MediaCheckpointStore = {
   write: (checkpoint: MediaCheckpoint) => Promise<void>;
 };
 
-type Reservation = {
+export type Reservation = {
   assetId: string;
   status: 'PENDING' | 'READY' | 'FAILED';
   uploadUrl: string | null;
@@ -25,6 +25,7 @@ type Reservation = {
 };
 
 export type MediaCheckpointTransport = {
+  status: (assetId: string) => Promise<{ assetId: string; petId: string; status: string }>;
   reserve: (input: {
     requestId: string;
     petId: string;
@@ -117,6 +118,21 @@ export async function resumeMediaCheckpoint(
   assertActive();
   if (!stored || JSON.stringify(decodeMediaCheckpoint(stored, current.ownerId)) !== JSON.stringify(current)) {
     throw new Error('Private media checkpoint changed or was not persisted');
+  }
+
+  // A known asset must still exist under the selected pet before replaying
+  // the reservation. A deleted asset must not be silently recreated.
+  if (current.assetId) {
+    const status = await transport.status(current.assetId);
+    assertActive();
+    if (status.assetId !== current.assetId || status.petId !== current.petId) {
+      throw new Error('Private media status identity changed');
+    }
+    if (status.status === 'READY') {
+      await persist('SAVED', current.assetId);
+      return current;
+    }
+    if (status.status !== 'PENDING') throw new Error('Private media reservation is unavailable');
   }
 
   if (current.stage !== 'COMPLETING') {

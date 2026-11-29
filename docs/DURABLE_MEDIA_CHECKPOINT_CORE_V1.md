@@ -30,3 +30,15 @@ explicit abandonment, deleted-asset tombstones, request ID generation, provider
 qualification, or native UI integration yet. The next increment must address
 these before enabling this protocol. Test real S3-compatible conditional PUT
 behavior and physical-device persistence; this is contract-level coverage only.
+
+Account-bound transport: a dedicated native Axios client verifies /auth/me with
+an explicitly captured token and checks the credential before/after each stage.
+No global interceptor can substitute a newer account token. Signed storage PUT
+uses only allowlisted storage headers and HTTPS, not API authorization. Known
+asset recovery first reads owner-scoped status, and completion checks status
+and pet identity separately because the completion response omits petId.
+Deleted known assets fail closed; atomic deletion versus reservation replay
+and unknown-asset tombstones remain server-side prerequisites. An in-flight
+signed PUT may finish after logout, but no subsequent stage starts. This adapter
+is not wired into UI; real provider, redirect behavior and device acceptance
+remain required.

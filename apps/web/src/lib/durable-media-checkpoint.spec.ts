@@ -30,6 +30,9 @@ function harness() {
     requiredHeaders: { 'If-None-Match': '*' },
   };
   const transport = {
+    status: vi.fn<MediaCheckpointTransport['status']>().mockResolvedValue({
+      assetId: 'asset-1', petId: 'pet-1', status: 'PENDING',
+    }),
     reserve: vi.fn<MediaCheckpointTransport['reserve']>().mockResolvedValue(pending),
     put: vi.fn<MediaCheckpointTransport['put']>().mockResolvedValue('STORED'),
     complete: vi.fn<MediaCheckpointTransport['complete']>().mockResolvedValue({
@@ -117,6 +120,26 @@ describe('durable private media checkpoint', () => {
     expect(() => decodeMediaCheckpoint(h.initial, 'owner-2')).toThrow('foreign');
     expect(() => decodeMediaCheckpoint({ ...h.initial, fileId: '../private' }, 'owner-1')).toThrow();
     expect(decodeMediaCheckpoint({ ...h.initial, uploadUrl: 'secret' }, 'owner-1')).not.toHaveProperty('uploadUrl');
+  });
+
+  it('does not reserve a new asset if a known asset was deleted', async () => {
+    const h = harness();
+    h.transport.put.mockRejectedValueOnce(new Error('offline'));
+    await expect(h.run()).rejects.toThrow('offline');
+    h.transport.status.mockRejectedValueOnce(new Error('not found'));
+    await expect(h.run()).rejects.toThrow('not found');
+    expect(h.transport.reserve).toHaveBeenCalledTimes(1);
+    expect(h.transport.put).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers an already verified asset without another PUT or completion', async () => {
+    const h = harness();
+    h.transport.complete.mockRejectedValueOnce(new Error('lost response'));
+    await expect(h.run()).rejects.toThrow('lost response');
+    h.transport.status.mockResolvedValue({ assetId: 'asset-1', petId: 'pet-1', status: 'READY' });
+    await expect(h.run()).resolves.toMatchObject({ stage: 'SAVED' });
+    expect(h.transport.complete).toHaveBeenCalledTimes(1);
+    expect(h.transport.put).toHaveBeenCalledTimes(1);
   });
 
   it('rejects changed reservation or completion identities', async () => {
