@@ -199,13 +199,19 @@ export class StorageService {
     contentType: string;
     expectedSizeBytes: number;
     expiresIn?: number;
+    existingKey?: string;
+    createOnly?: boolean;
   }): Promise<PrivateUploadIntent> {
     const client = this.requireClient();
     const expiresIn = Math.max(60, Math.min(1800, input.expiresIn ?? 900));
-    const key = this.generateKey(input.filename, input.folder);
+    const key = input.existingKey ?? this.generateKey(input.filename, input.folder);
+    if (!key.startsWith(`${input.folder}/`)) {
+      throw new Error('Private upload key is outside its authorized folder');
+    }
     const requiredHeaders = {
       'Content-Type': input.contentType,
       'x-amz-meta-expected-size': String(input.expectedSizeBytes),
+      ...(input.createOnly ? { 'If-None-Match': '*' } : {}),
     };
 
     const uploadUrl = await this.providerCall('sign_private_upload', () =>
@@ -216,8 +222,9 @@ export class StorageService {
           Key: key,
           ContentType: input.contentType,
           Metadata: { expectedSize: String(input.expectedSizeBytes) },
+          ...(input.createOnly ? { IfNoneMatch: '*' } : {}),
         }),
-        { expiresIn }
+        { expiresIn, ...(input.createOnly ? { signableHeaders: new Set(['if-none-match']) } : {}) }
       )
     );
 

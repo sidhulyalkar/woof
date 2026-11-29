@@ -147,7 +147,7 @@ jobs:
             -e JWT_SECRET="$JWT_SECRET" \
             -e NODE_ENV=production \
             -e API_DOCS_ENABLED=false \
-            -e CORS_ORIGIN=http://localhost:3000 \
+            -e CORS_ORIGIN=https://woof-ci.example \
             -e FLY_APP_NAME=woof-api-ci \
             -e FLY_MACHINE_ID=machine-ci \
             woof-api-proxy-throttle:ci

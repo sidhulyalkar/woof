@@ -1013,6 +1013,8 @@ model MediaAsset {
   width                Int?
   height               Int?
   durationMs           Int?      @map("duration_ms")
+  uploadRequestId      String?   @map("upload_request_id")
+  uploadRequestDigest  String?   @map("upload_request_digest")
   uploadExpiresAt      DateTime? @map("upload_expires_at")
   completedAt          DateTime? @map("completed_at")
   tags                 Json      @default("[]")
@@ -1026,6 +1028,7 @@ model MediaAsset {
   derivatives  MediaDerivative[]
   externalRefs MediaExternalReference[]
 
+  @@unique([ownerId, uploadRequestId])
   @@index([ownerId, createdAt(sort: Desc)])
   @@index([petId, capturedAt(sort: Desc)])
   @@index([petId, mediaType, capturedAt(sort: Desc)])

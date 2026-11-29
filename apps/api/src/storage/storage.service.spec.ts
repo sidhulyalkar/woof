@@ -61,6 +61,50 @@ describe('StorageService private provider boundary', () => {
     expect(serializedLogCalls(spies)).not.toContain('owner-private-health-photo.jpg');
   });
 
+  it('signs create-only PUTs against the same private key without extending the requested window', async () => {
+    const spies = loggerSpies();
+    const storage = service();
+    const input = {
+      filename: 'photo.jpg',
+      folder: 'private/media/user-1/pet-1',
+      contentType: 'image/jpeg',
+      expectedSizeBytes: 1024,
+      createOnly: true,
+    };
+    const first = await storage.createPrivateUploadIntent({ ...input, expiresIn: 900 });
+    const replay = await storage.createPrivateUploadIntent({
+      ...input,
+      existingKey: first.key,
+      expiresIn: 120,
+    });
+
+    expect(replay.key).toBe(first.key);
+    expect(replay.requiredHeaders['If-None-Match']).toBe('*');
+    for (const intent of [first, replay]) {
+      const url = new URL(intent.uploadUrl);
+      expect(url.searchParams.get('X-Amz-SignedHeaders')?.split(';')).toContain('if-none-match');
+      expect(url.searchParams.get('X-Amz-Expires')).toBe(String(intent.expiresIn));
+    }
+    expect(new URL(replay.uploadUrl).pathname).toBe(new URL(first.uploadUrl).pathname);
+    expect(replay.expiresIn).toBe(120);
+    expect(serializedLogCalls(spies)).not.toContain(first.key);
+    expect(serializedLogCalls(spies)).not.toContain(replay.uploadUrl);
+  });
+
+  it('rejects attempts to re-sign an object outside the specified private folder', async () => {
+    const storage = service();
+    await expect(
+      storage.createPrivateUploadIntent({
+        filename: 'photo.jpg',
+        folder: 'private/media/user-1/pet-1',
+        existingKey: 'private/media/other-user/pet-2/photo.jpg',
+        contentType: 'image/jpeg',
+        expectedSizeBytes: 1024,
+        createOnly: true,
+      })
+    ).rejects.toThrow('outside its authorized folder');
+  });
+
   it('normalizes upload SDK failures without logging or rethrowing provider details', async () => {
     const privateMarker = 'PRIVATE_S3_PROVIDER_DETAIL owner-object-key token=secret';
     const spies = loggerSpies();
