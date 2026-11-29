@@ -151,6 +151,83 @@ describe('MediaLibraryService', () => {
     expect(prisma.telemetry.create).not.toHaveBeenCalled();
   });
 
+  it('recovers a verified upload after the signed PUT window expires', async () => {
+    const { service, prisma, storage } = makeService();
+    prisma.mediaAsset.findFirst.mockResolvedValue({
+      ...pendingAsset(),
+      uploadExpiresAt: new Date(Date.now() - 60_000),
+    });
+
+    const result = await service.completeUpload('user-1', { assetId: pendingAsset().id });
+
+    expect(result.status).toBe('READY');
+    expect(storage.headObject).toHaveBeenCalledWith(pendingAsset().storageKey);
+    expect(storage.deleteFile).not.toHaveBeenCalled();
+    expect(prisma.mediaAsset.create).not.toHaveBeenCalled();
+  });
+
+  it('preserves an expired pending asset when storage verification is unavailable', async () => {
+    const { service, prisma, storage } = makeService();
+    prisma.mediaAsset.findFirst.mockResolvedValue({
+      ...pendingAsset(),
+      uploadExpiresAt: new Date(Date.now() - 60_000),
+    });
+    storage.headObject.mockRejectedValue(new Error('Storage unavailable'));
+
+    await expect(
+      service.completeUpload('user-1', { assetId: pendingAsset().id })
+    ).rejects.toThrow('could not be verified');
+    expect(storage.deleteFile).not.toHaveBeenCalled();
+    expect(prisma.mediaAsset.update).not.toHaveBeenCalled();
+  });
+
+  it('replays completed assets without verifying or mutating their objects', async () => {
+    const { service, prisma, storage } = makeService();
+    prisma.mediaAsset.findFirst.mockResolvedValue({
+      ...pendingAsset(),
+      status: 'READY',
+      uploadExpiresAt: null,
+    });
+
+    const result = await service.completeUpload('user-1', { assetId: pendingAsset().id });
+
+    expect(result.status).toBe('READY');
+    expect(storage.headObject).not.toHaveBeenCalled();
+    expect(prisma.mediaAsset.update).not.toHaveBeenCalled();
+  });
+
+  it('reports an expired owned upload without returning a signed URL or object key', async () => {
+    const { service, prisma, storage } = makeService();
+    prisma.mediaAsset.findFirst.mockResolvedValue({
+      ...pendingAsset(),
+      uploadExpiresAt: new Date(Date.now() - 60_000),
+    });
+
+    expect(await service.uploadStatus('user-1', pendingAsset().id)).toEqual({
+      assetId: pendingAsset().id,
+      petId: 'pet-1',
+      status: 'PENDING',
+      uploadExpired: true,
+    });
+    expect(prisma.mediaAsset.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: pendingAsset().id, ownerId: 'user-1' } })
+    );
+    expect(storage.getSignedUrl).not.toHaveBeenCalled();
+    expect(storage.headObject).not.toHaveBeenCalled();
+  });
+
+  it('does not disclose another owner’s upload state', async () => {
+    const { service, prisma, storage } = makeService();
+    prisma.mediaAsset.findFirst.mockResolvedValue(null);
+    await expect(service.uploadStatus('other-user', pendingAsset().id)).rejects.toThrow(
+      'Media asset not found'
+    );
+    expect(prisma.mediaAsset.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: pendingAsset().id, ownerId: 'other-user' } })
+    );
+    expect(storage.getSignedUrl).not.toHaveBeenCalled();
+  });
+
   it('rejects and deletes an upload whose stored size differs from the declared size', async () => {
     const prisma = makePrisma();
     const storage = makeStorage();
