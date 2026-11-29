@@ -52,7 +52,8 @@ export function PrivateJournalNotes({ ownerId, token }: { ownerId: string; token
     });
     setPetsLoading(true);
     setPetsError(false);
-    void apiClient.get<AuthPet[]>('/pets', { signal: controller.signal }).then((rows) => {
+    void apiClient.get<{ pets: (AuthPet & { ownerId: string })[] }>('/pets/me', { params: { take: 100 }, signal: controller.signal }).then((response) => {
+      const rows = response.pets.filter((pet) => pet.ownerId === ownerId);
       if (!valid() || controller.signal.aborted) return;
       setPets(rows);
       setPetId((prior) => rows.some((pet) => pet.id === prior) ? prior : rows.length === 1 ? rows[0].id : '');
