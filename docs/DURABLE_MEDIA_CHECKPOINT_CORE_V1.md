@@ -19,7 +19,13 @@ overwrites an existing object, or initiates a new network stage after session
 invalidation. A failed completion remains recoverable. It rejects inconsistent
 asset/pet identities and foreign checkpoints.
 
-No background upload or automatic replay. No raw file staging, queue lifecycle,
+No background upload or automatic replay. A separate staging module now copies
+explicitly selected local files into an owner-specific app document directory,
+checks size, then writes PREPARED. The opaque file ID is used to reconstruct the
+path. Copy or metadata write failure may leave an orphan; no automatic deletion.
+The document directory is app-sandboxed but backup exclusion and device-level
+file protection are not established. Do not enable staging until those and
+orphan/account deletion cleanup are qualified. Remaining work: queue lifecycle,
 explicit abandonment, deleted-asset tombstones, request ID generation, provider
 qualification, or native UI integration yet. The next increment must address
 these before enabling this protocol. Test real S3-compatible conditional PUT
