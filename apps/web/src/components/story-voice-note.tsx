@@ -113,7 +113,7 @@ export function StoryVoiceNote({ onTranscript }: { onTranscript: (text: string) 
       timer.current = setTimeout(stop, MAX_MS);
     } catch {
       stream.current?.getTracks().forEach((track) => track.stop());
-      if (validSession()) setMessage('Microphone unavailable. You can still type your note.');
+      if (validSession()) setMessage('Microphone unavailable. Check browser permission, or reopen Story directly after saving any draft. You can still type your note.');
     } finally {
       if (validSession()) setStarting(false);
     }

@@ -26,3 +26,8 @@ long transcript, note save and privacy. Test real Cartesia response and MIME
 compatibility before enabling. Native audio recording, standalone voice moments,
 persistent original clips, playback, durable upload, evidence extraction and
 provider retention verification remain separate tasks.
+
+The web Permissions-Policy permits same-origin microphone use only on full-document
+/journey and /journey/notes routes. A soft navigation from another document may
+retain the stricter policy; save a draft before reopening Story directly. Camera
+permissions and other routes remain unchanged.
