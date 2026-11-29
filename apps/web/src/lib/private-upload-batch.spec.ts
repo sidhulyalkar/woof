@@ -9,8 +9,8 @@ function harness() {
   const batch = createUploadBatch<string, string>('dog-1', ['a', 'b']);
   const transport = {
     createIntent: vi.fn(async (_pet: string, item: string) => 'intent-' + item),
-    put: vi.fn(async (_intent: string, _item: string) => {}),
-    complete: vi.fn(async (_intent: string) => {}),
+    put: vi.fn<(_intent: string, _item: string) => Promise<void>>(async () => {}),
+    complete: vi.fn<(_intent: string) => Promise<void>>(async () => {}),
   };
   return { batch, transport, run: () => runPrivateUploadBatch(batch, transport, () => true, () => {}) };
 }
