@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
+import { StoryVoiceNote } from '@/components/story-voice-note';
 import { BottomNav } from '@/components/bottom-nav';
 import { Button } from '@/components/ui/button';
 import { storyApi, type StoryMoment, type StorySourceType } from '@/lib/api/story';
@@ -291,10 +292,21 @@ export default function JourneyPage() {
                                     onChange={(event) => setNoteDraft(event.target.value)}
                                   />
                                 </label>
+                                <StoryVoiceNote
+                                  key={moment.id}
+                                  onTranscript={(text) =>
+                                    setNoteDraft((prior) => (prior ? prior + '\n' + text : text))
+                                  }
+                                />
+                                {noteDraft.length > 500 && (
+                                  <p role="status" className="text-xs text-muted-foreground">
+                                    Shorten the note to 500 characters before saving.
+                                  </p>
+                                )}
                                 <div className="mt-2 flex gap-2">
                                   <Button
                                     size="sm"
-                                    disabled={curate.isPending}
+                                    disabled={curate.isPending || noteDraft.length > 500}
                                     onClick={() => saveMoment(moment, noteDraft)}
                                   >
                                     Save note
