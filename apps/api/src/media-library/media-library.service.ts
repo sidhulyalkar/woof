@@ -143,6 +143,11 @@ export class MediaLibraryService {
         SELECT 1::int AS acquired FROM lock_row
       `);
       await this.requireOwnedPet(userId, dto.petId, tx);
+      const revoked = await tx.privateCaptureRevocation.findUnique({
+        where: { ownerId_kind_requestId: { ownerId: userId, kind: 'MEDIA', requestId } },
+        select: { requestId: true },
+      });
+      if (revoked) throw new ConflictException('Private media request was deleted');
       const existing = await tx.mediaAsset.findFirst({
         where: { ownerId: userId, uploadRequestId: requestId },
       });
@@ -452,7 +457,28 @@ export class MediaLibraryService {
   }
 
   async deleteAsset(userId: string, assetId: string) {
-    const asset = await this.requireAsset(userId, assetId);
+    // Commit a minimal revocation before external deletion. If storage fails,
+    // the owner can retry deletion, but an old request can never get a new URL.
+    const asset = await this.prisma.$transaction(async (tx) => {
+      const lockKey = `woof-media-upload:${userId}`;
+      await tx.$queryRaw<Array<{ acquired: number }>>(Prisma.sql`
+        WITH lock_row AS MATERIALIZED (
+          SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))
+        )
+        SELECT 1::int AS acquired FROM lock_row
+      `);
+      const owned = await tx.mediaAsset.findFirst({ where: { id: assetId, ownerId: userId } });
+      if (!owned) throw new NotFoundException('Media asset not found');
+      if (owned.uploadRequestId) {
+        const identity = { ownerId: userId, kind: 'MEDIA', requestId: owned.uploadRequestId };
+        await tx.privateCaptureRevocation.upsert({
+          where: { ownerId_kind_requestId: identity },
+          create: identity,
+          update: {},
+        });
+      }
+      return owned;
+    });
     await this.storage.deleteFile(asset.storageKey);
     await this.prisma.mediaAsset.delete({ where: { id: asset.id } });
     return { deleted: true, assetId };

@@ -58,7 +58,7 @@ export async function createBoundMediaTransport(
       }
       // Only the expected signed storage headers are allowed. Do not send the
       // API bearer token, cookies or arbitrary server-supplied credentials.
-      const permitted = new Set(['content-type', 'content-length', 'if-none-match']);
+      const permitted = new Set(['content-type', 'content-length', 'if-none-match', 'x-amz-meta-expected-size']);
       if (Object.keys(reservation.requiredHeaders).some((name) => !permitted.has(name.toLowerCase()))) {
         throw new Error('Unexpected private upload headers');
       }

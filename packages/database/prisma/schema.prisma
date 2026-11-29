@@ -55,6 +55,7 @@ model User {
   eventRsvps                EventRSVP[]                @relation("EventRSVPs")
   eventFeedbacks            EventFeedback[]            @relation("EventFeedbacks")
   locationPings             LocationPing[]             @relation("UserLocationPings")
+  privateCaptureRevocations PrivateCaptureRevocation[]
   journalNotes              JournalNote[]
   mediaAssets               MediaAsset[]
   mediaAlbums               MediaAlbum[]
@@ -973,6 +974,19 @@ model BlockedUser {
 // ============================================
 // PRIVATE PET MEDIA LIBRARY
 // ============================================
+
+// Minimal owner-scoped deletion receipt; never contains content or storage keys.
+model PrivateCaptureRevocation {
+  ownerId   String   @map("owner_id")
+  kind      String
+  requestId String   @map("request_id")
+  revokedAt DateTime @default(now()) @map("revoked_at")
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@id([ownerId, kind, requestId])
+  @@map("private_capture_revocations")
+}
 
 model JournalNote {
   id          String   @id @default(uuid())
