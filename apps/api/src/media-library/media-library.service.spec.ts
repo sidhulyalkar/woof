@@ -42,6 +42,10 @@ function makePrisma() {
     pet: {
       findFirst: jest.fn().mockResolvedValue({ id: 'pet-1', name: 'Nova', species: 'DOG' }),
     },
+    privateCaptureRevocation: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      upsert: jest.fn().mockResolvedValue({}),
+    },
     mediaAsset: {
       create: jest.fn().mockResolvedValue(pendingAsset()),
       findFirst: jest.fn().mockResolvedValue(pendingAsset()),
@@ -153,6 +157,45 @@ describe('MediaLibraryService', () => {
     expect(result.uploadUrl).toBe('https://private-storage.example/signed-put');
     expect(result.privacy.visibility).toBe('PRIVATE');
     expect(prisma.telemetry.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a revoked upload request before creating or signing an asset', async () => {
+    const { service, prisma, storage } = makeService();
+    const requestId = '22222222-2222-4222-8222-222222222222';
+    prisma.privateCaptureRevocation.findUnique.mockResolvedValueOnce({ requestId });
+    await expect(service.createUploadIntent('user-1', {
+      petId: 'pet-1', filename: 'nova.jpg', mimeType: 'image/jpeg', sizeBytes: 1024, requestId,
+    })).rejects.toThrow('request was deleted');
+    expect(prisma.privateCaptureRevocation.findUnique).toHaveBeenCalledWith({
+      where: { ownerId_kind_requestId: { ownerId: 'user-1', kind: 'MEDIA', requestId } },
+      select: { requestId: true },
+    });
+    expect(storage.createPrivateUploadIntent).not.toHaveBeenCalled();
+    expect(prisma.mediaAsset.create).not.toHaveBeenCalled();
+  });
+
+  it('commits a minimal revocation before attempting object deletion', async () => {
+    const { service, prisma, storage } = makeService();
+    const requestId = '22222222-2222-4222-8222-222222222222';
+    prisma.mediaAsset.findFirst.mockResolvedValue({ ...pendingAsset(), uploadRequestId: requestId });
+    storage.deleteFile.mockRejectedValueOnce(new Error('storage unavailable'));
+    await expect(service.deleteAsset('user-1', pendingAsset().id)).rejects.toThrow('storage unavailable');
+    const identity = { ownerId: 'user-1', kind: 'MEDIA', requestId };
+    expect(prisma.privateCaptureRevocation.upsert).toHaveBeenCalledWith({
+      where: { ownerId_kind_requestId: identity }, create: identity, update: {},
+    });
+    expect(prisma.privateCaptureRevocation.upsert.mock.invocationCallOrder[0]).toBeLessThan(
+      storage.deleteFile.mock.invocationCallOrder[0]
+    );
+    expect(prisma.mediaAsset.delete).not.toHaveBeenCalled();
+  });
+
+  it('does not revoke or delete an inaccessible asset', async () => {
+    const { service, prisma, storage } = makeService();
+    prisma.mediaAsset.findFirst.mockResolvedValueOnce(null);
+    await expect(service.deleteAsset('user-2', pendingAsset().id)).rejects.toThrow('not found');
+    expect(prisma.privateCaptureRevocation.upsert).not.toHaveBeenCalled();
+    expect(storage.deleteFile).not.toHaveBeenCalled();
   });
 
   it('reserves once and re-signs only the same pending object on exact request replay', async () => {

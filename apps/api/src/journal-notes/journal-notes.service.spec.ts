@@ -14,6 +14,10 @@ function harness() {
     $queryRaw: jest.fn().mockResolvedValue([{ acquired: 1 }]),
     $transaction: jest.fn().mockImplementation((fn: (tx: unknown) => unknown) => fn(prisma)),
     pet: { findFirst: jest.fn().mockResolvedValue({ id: 'pet-1' }) },
+    privateCaptureRevocation: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      upsert: jest.fn().mockResolvedValue({}),
+    },
     journalNote: {
       findUnique: jest.fn().mockImplementation(() => Promise.resolve(saved ?? null)),
       create: jest.fn().mockImplementation(({ data }) => {
@@ -79,10 +83,27 @@ describe('JournalNotesService', () => {
 
   it('deletes only an owned note and hides foreign note existence', async () => {
     const { service, prisma } = harness();
-    prisma.journalNote.deleteMany.mockResolvedValue({ count: 0 });
     await expect(service.remove('owner-1', 'other-note')).rejects.toThrow('Journal note not found');
-    expect(prisma.journalNote.deleteMany).toHaveBeenCalledWith({
+    expect(prisma.journalNote.findFirst).toHaveBeenCalledWith({
       where: { ownerId: 'owner-1', id: 'other-note' },
+      select: { requestId: true },
     });
+    expect(prisma.journalNote.deleteMany).not.toHaveBeenCalled();
+    expect(prisma.privateCaptureRevocation.upsert).not.toHaveBeenCalled();
+  });
+
+  it('revokes a deleted note request without retaining note content', async () => {
+    const { service, prisma } = harness();
+    prisma.journalNote.findFirst.mockResolvedValueOnce({ requestId: dto.requestId });
+    await expect(service.remove('owner-1', 'note-1')).resolves.toEqual({ deleted: true });
+    const identity = { ownerId: 'owner-1', kind: 'NOTE', requestId: dto.requestId };
+    expect(prisma.privateCaptureRevocation.upsert).toHaveBeenCalledWith({
+      where: { ownerId_kind_requestId: identity },
+      create: identity,
+      update: {},
+    });
+    prisma.privateCaptureRevocation.findUnique.mockResolvedValueOnce({ requestId: dto.requestId });
+    await expect(service.create('owner-1', dto)).rejects.toThrow('request was deleted');
+    expect(prisma.journalNote.create).not.toHaveBeenCalled();
   });
 });
