@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Query, Request, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Param, ParseUUIDPipe, Post, Query, Request, UseGuards } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import type { AuthenticatedRequest } from '../auth/authenticated-request';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { StoryEnabledGuard } from '../story/story-enabled.guard';
@@ -9,6 +10,12 @@ import { JournalNotesService } from './journal-notes.service';
 @UseGuards(JwtAuthGuard, StoryEnabledGuard)
 export class JournalNotesController {
   constructor(private readonly notes: JournalNotesService) {}
+
+  @Get('request-id')
+  @Header('Cache-Control', 'no-store')
+  requestId() {
+    return { requestId: randomUUID() };
+  }
 
   @Post()
   create(@Request() req: AuthenticatedRequest, @Body() dto: CreateJournalNoteDto) {

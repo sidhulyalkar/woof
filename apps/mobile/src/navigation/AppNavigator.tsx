@@ -40,6 +40,7 @@ import MapScreen from '../screens/MapScreen';
 import PetsListScreen from '../screens/PetsListScreen';
 import GoalsScreen from '../screens/GoalsScreen';
 import MediaLibraryScreen from '../screens/MediaLibraryScreen';
+import PrivateJournalScreen from '../screens/PrivateJournalScreen';
 import ProfileScreen from '../screens/ProfileScreen';
 import SkillcraftScreen from '../screens/SkillcraftScreen';
 import PacksScreen from '../screens/PacksScreen';
@@ -57,6 +58,7 @@ export type RootStackParamList = {
   Pets: undefined;
   Goals: undefined;
   Library: { preferredPetId?: string } | undefined;
+  PrivateJournal: { preferredPetId?: string } | undefined;
   Profile: undefined;
   Skillcraft: undefined;
   Packs: undefined;
@@ -184,6 +186,11 @@ function GuardianNavigator() {
           name="Goals"
           component={GoalsScreen}
           options={{ ...secondaryScreenOptions, title: 'Goals' }}
+        />
+        <Stack.Screen
+          name="PrivateJournal"
+          component={PrivateJournalScreen}
+          options={{ ...secondaryScreenOptions, title: 'Private journal' }}
         />
         <Stack.Screen
           name="Library"
