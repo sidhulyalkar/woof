@@ -48,6 +48,11 @@ export class JournalNotesService {
         )
         SELECT 1::int AS acquired FROM lock_row
       `);
+      const revoked = await tx.privateCaptureRevocation.findUnique({
+        where: { ownerId_kind_requestId: { ownerId, kind: 'NOTE', requestId } },
+        select: { requestId: true },
+      });
+      if (revoked) throw new ConflictException('Journal request was deleted');
       const existing = await tx.journalNote.findUnique({
         where: { ownerId_requestId: { ownerId, requestId } },
         select: { ...select, inputDigest: true },
@@ -112,8 +117,28 @@ export class JournalNotesService {
   }
 
   async remove(ownerId: string, id: string) {
-    const result = await this.prisma.journalNote.deleteMany({ where: { ownerId, id } });
-    if (!result.count) throw new NotFoundException('Journal note not found');
-    return { deleted: true };
+    return this.prisma.$transaction(async (tx) => {
+      const note = await tx.journalNote.findFirst({
+        where: { ownerId, id },
+        select: { requestId: true },
+      });
+      if (!note) throw new NotFoundException('Journal note not found');
+      const lockKey = `woof-journal-note:${ownerId}:${note.requestId}`;
+      await tx.$queryRaw<Array<{ acquired: number }>>(Prisma.sql`
+        WITH lock_row AS MATERIALIZED (
+          SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))
+        )
+        SELECT 1::int AS acquired FROM lock_row
+      `);
+      const result = await tx.journalNote.deleteMany({ where: { ownerId, id } });
+      if (!result.count) throw new NotFoundException('Journal note not found');
+      const identity = { ownerId, kind: 'NOTE', requestId: note.requestId };
+      await tx.privateCaptureRevocation.upsert({
+        where: { ownerId_kind_requestId: identity },
+        create: identity,
+        update: {},
+      });
+      return { deleted: true };
+    });
   }
 }
