@@ -16,7 +16,7 @@ Do not store real observations in a disposable test database.
 2. Run:
    ```sh
    node apps/mobile/scripts/check-ios-pilot.mjs https://woof-api-staging.fly.dev/api/v1 "$(git rev-parse HEAD)"
-   pnpm --filter @woof/mobile ios:device:prepare -- --api-url https://woof-api-staging.fly.dev/api/v1
+   pnpm --filter @woof/mobile ios:device:prepare -- --api-url https://woof-api-staging.fly.dev/api/v1 --pilot-release "$(git rev-parse HEAD)"
    ```
    Use the production URL instead only after exact-SHA production promotion.
    Preflight verifies both live/ready and checkout identity, not feature flags.
@@ -63,3 +63,8 @@ privacy scope is wrong, a save is ambiguous, originals are unavailable, or
 storage verification fails. Record exact SHA, timestamp, device and a
 redacted reproduction. Do not include bearer tokens, signed URLs or private
 note text in issue reports.
+
+The `--pilot-release` option repeats the exact-release preflight before any
+native generation or environment file write. It cannot be combined with a
+local API or skipped checks. Run `node --test apps/mobile/scripts/ios-pilot-contract.test.mjs`
+for the network-free release contract tests.
