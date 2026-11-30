@@ -21,8 +21,8 @@ function harness() {
   };
   const transport: MediaCheckpointTransport = {
     status: vi.fn(async () => ({ assetId: 'asset-1', petId: 'dog-a', status: 'PENDING' })),
-    reserve: vi.fn(async () => ({ assetId: 'asset-1', status: 'PENDING', uploadUrl: 'https://example.com/upload', requiredHeaders: { 'If-None-Match': '*' } })),
-    put: vi.fn(async () => 'STORED'),
+    reserve: vi.fn<MediaCheckpointTransport['reserve']>(async () => ({ assetId: 'asset-1', status: 'PENDING', uploadUrl: 'https://example.com/upload', requiredHeaders: { 'If-None-Match': '*' } })),
+    put: vi.fn<MediaCheckpointTransport['put']>(async () => 'STORED'),
     complete: vi.fn(async () => ({ id: 'asset-1', petId: 'dog-a' })),
   };
   const deps = {
