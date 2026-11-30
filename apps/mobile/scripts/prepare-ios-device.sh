@@ -11,6 +11,7 @@ BUNDLE_ID="${WOOF_IOS_BUNDLE_IDENTIFIER:-$DEFAULT_BUNDLE_ID}"
 USE_LOCAL_API=false
 OPEN_XCODE=true
 SKIP_API_CHECK=false
+PILOT_SHA=''
 
 usage() {
   cat <<'EOF'
@@ -25,6 +26,7 @@ Options:
   --bundle-id ID      Development-only bundle identifier for local signing
   --no-open           Prepare the workspace without opening Xcode
   --skip-api-check    Do not probe <api-url>/health before native generation
+  --pilot-release SHA Require exact checkout and live/ready identity before preparation
   -h, --help          Show this help
 EOF
 }
@@ -69,6 +71,11 @@ while [[ $# -gt 0 ]]; do
       OPEN_XCODE=false
       shift
       ;;
+    --pilot-release)
+      [[ $# -ge 2 ]] || { echo 'Missing pilot release SHA' >&2; exit 2; }
+      PILOT_SHA="$2"
+      shift 2
+      ;;
     --skip-api-check)
       SKIP_API_CHECK=true
       shift
@@ -96,6 +103,14 @@ for command in pnpm node xcodebuild pod curl; do
     exit 1
   fi
 done
+
+if [[ -n "$PILOT_SHA" ]]; then
+  if [[ "$USE_LOCAL_API" == true || "$SKIP_API_CHECK" == true || -z "$API_URL" ]]; then
+    echo 'Pilot preparation requires an explicit HTTPS API URL and cannot skip verification.' >&2
+    exit 2
+  fi
+  node "$MOBILE_DIR/scripts/check-ios-pilot.mjs" "$API_URL" "$PILOT_SHA"
+fi
 
 if [[ "$USE_LOCAL_API" == true ]]; then
   LAN_IP="$(detect_lan_ip || true)"
@@ -132,7 +147,7 @@ echo "  API:       $API_URL"
 echo "  Bundle ID: $BUNDLE_ID"
 echo "  Xcode:     $(xcodebuild -version | tr '\n' ' ')"
 
-if [[ "$SKIP_API_CHECK" != true ]]; then
+if [[ -z "$PILOT_SHA" && "$SKIP_API_CHECK" != true ]]; then
   HEALTH_URL="$API_URL/health"
   if curl --silent --show-error --fail --max-time 5 "$HEALTH_URL" >/dev/null; then
     echo "  API health: reachable"

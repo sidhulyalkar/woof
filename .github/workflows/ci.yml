@@ -84,6 +84,9 @@ jobs:
       - name: Type-check
         run: pnpm type-check
 
+      - name: Verify iPhone pilot release contract
+        run: node --test apps/mobile/scripts/ios-pilot-contract.test.mjs
+
       - name: Compile ML research and serving code
         run: python -m compileall -q ml
 
