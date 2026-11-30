@@ -205,6 +205,24 @@ export default function StoryScreen({ navigation }: Props) {
         </View>
       </Pressable>
 
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Open private journal notes"
+        onPress={() =>
+          navigation.navigate(
+            'PrivateJournal',
+            selectedScope === 'ALL' ? undefined : { preferredPetId: selectedScope }
+          )
+        }
+        style={styles.captureButton}
+      >
+        <Ionicons name="create-outline" size={23} color="#ffffff" />
+        <View style={styles.captureCopy}>
+          <Text style={styles.captureTitle}>Write a private note</Text>
+          <Text style={styles.captureSubtitle}>Remember a moment without posting it.</Text>
+        </View>
+      </Pressable>
+
       <View style={styles.scopeSection}>
         <View style={styles.scopeHeadingRow}>
           <View>
