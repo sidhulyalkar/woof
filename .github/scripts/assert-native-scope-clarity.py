@@ -123,11 +123,14 @@ def main() -> None:
     require(story, "preferredPetId: selectedScope", "Story capture scope")
     require(nav, "Library: { preferredPetId?: string } | undefined", "Library route")
     for marker in [
-        "response.pets.find((pet) => pet.id === preferredPetId)",
-        "response.pets.length === 1",
+        "petsApi.getMine()",
+        "response.pets.filter((pet) => pet.ownerId === ownerId)",
+        "rows.find((pet) => pet.id === preferredPetId)?.id ?? ''",
+        "rows.length === 1",
+        "petRequestRef.current",
         "assetsScope === petId ? assets : []",
         "requestRef.current !== requestId",
-        "if (workingRef.current || batchRef.current || nextPetId === petId) return",
+        "if (workingRef.current || batchRef.current || nextPetId === petId || !pets.some((pet) => pet.id === nextPetId)) return",
         "keepAppleMediaPrivately(batch, active, update",
         "Some items may already be saved",
         "uploadProgress(batch).blocked",
@@ -140,6 +143,15 @@ def main() -> None:
         require(library, marker, "Private library scope")
     for marker in ["onLongPress", "CreatePost", "postsApi"]:
         reject(library, marker, "Private library publication boundary")
+
+    notes = (ROOT / "apps/mobile/src/screens/PrivateJournalScreen.tsx").read_text()
+    notes_api = (ROOT / "apps/mobile/src/api/private-journal.ts").read_text()
+    require(story, "Open private journal notes", "Private journal entry")
+    require(nav, "PrivateJournal: { preferredPetId?: string } | undefined", "Private journal route")
+    for marker in ["bindNativeJournal(ownerId, active)", "setPending(input)", "pending ??", "listGeneration.current", "note.petId !== petId"]:
+        require(notes, marker, "Private journal scope")
+    for marker in ["bindPrivateSession(ownerId", "'/pets/me'", "pet.ownerId === ownerId", "note.petId !== petId", "data.visibility !== 'PRIVATE'"]:
+        require(notes_api, marker, "Private journal authority")
 
     # Field Journal is independently degradable from the live Expedition world. Refresh and Pack
     # requests are generation-bound so an older network result cannot erase a newer truth.
