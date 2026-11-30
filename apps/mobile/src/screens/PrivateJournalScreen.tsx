@@ -33,6 +33,7 @@ function JournalBody({ ownerId, preferredPetId, navigation }: { ownerId: string;
   const listGeneration = useRef(0);
   const working = useRef(false);
   const live = useRef(false);
+  const allowLeave = useRef(false);
 
   useEffect(() => {
     live.current = true;
@@ -82,12 +83,12 @@ function JournalBody({ ownerId, preferredPetId, navigation }: { ownerId: string;
   useEffect(() => { void load(petId); return () => { listGeneration.current += 1; }; }, [petId, load]);
 
   useEffect(() => navigation.addListener('beforeRemove', (event) => {
-    if (!draft.trim() && !pending && !working.current) return;
+    if (allowLeave.current || (!draft.trim() && !pending && !working.current)) return;
     event.preventDefault();
     if (working.current) return;
     Alert.alert('Leave this note?', 'Unsaved text is not stored on this device. A previous save may have succeeded; check the journal before creating a new note.', [
       { text: 'Stay', style: 'cancel' },
-      { text: 'Leave', style: 'destructive', onPress: () => navigation.dispatch(event.data.action) },
+      { text: 'Leave', style: 'destructive', onPress: () => { allowLeave.current = true; navigation.dispatch(event.data.action); } },
     ]);
   }), [navigation, draft, pending]);
 
@@ -156,7 +157,7 @@ function JournalBody({ ownerId, preferredPetId, navigation }: { ownerId: string;
         {!ready && (message ? <Pressable accessibilityRole="button" style={styles.button} onPress={() => setRevision((n) => n + 1)}><Text style={styles.buttonText}>Retry connection</Text></Pressable> : <ActivityIndicator />)}
         {ready && pets.length === 0 && <Text style={styles.muted}>Add an owned dog to start a journal.</Text>}
         <View style={styles.row}>
-          {pets.map((pet) => <Pressable key={pet.id} accessibilityRole="button" accessibilityState={{ selected: petId === pet.id, disabled: blocked || Boolean(draft.trim()) }} disabled={blocked || Boolean(draft.trim())} onPress={() => { if (working.current) return; listGeneration.current += 1; setNotes([]); setCursor(null); setPetId(pet.id); }} style={[styles.chip, petId === pet.id && styles.selected]}><Text>{pet.name}</Text></Pressable>)}
+          {pets.map((pet) => <Pressable key={pet.id} accessibilityRole="button" accessibilityState={{ selected: petId === pet.id, disabled: blocked || Boolean(draft.trim()) }} disabled={blocked || Boolean(draft.trim())} onPress={() => { if (working.current || pending || draft.trim() || pet.id === petId) return; listGeneration.current += 1; setNotes([]); setCursor(null); setPetId(pet.id); }} style={[styles.chip, petId === pet.id && styles.selected]}><Text>{pet.name}</Text></Pressable>)}
         </View>
         {ready && !petId && pets.length > 0 && <Text>Choose a dog first.</Text>}
         {petId !== '' && <>
